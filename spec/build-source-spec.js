@@ -322,6 +322,64 @@ describe("PDF source builds through registered compiler providers", () => {
     expect(payload.build).not.toHaveBeenCalled();
   });
 
+  for (const [command, action] of [
+    ["compileSource", "build"],
+    ["toggleCompileOnSave", "toggleCompileOnSave"],
+  ]) {
+    it(`keeps ${command} pending through a write to the same PDF`, async () => {
+      const output = pdf(),
+        sourcePath = source("source.tex");
+      const payload = provider("latex", [[output, sourcePath]]);
+      register(payload);
+      const viewer = await open(output);
+      await viewer.fileObservation.ready;
+      const changed = new Promise((resolve) => subscriptions.add(viewer.onDidChangeFile(resolve)));
+      let signal, release;
+      payload.resolveSource.and.callFake((filePath, options) => {
+        if (release) return Promise.resolve(payload.sources.get(filePath));
+        signal = options.signal;
+        return new Promise((resolve) => {
+          release = resolve;
+          gates.push(resolve);
+        });
+      });
+
+      const pending = main[command](viewer);
+      fs.writeFileSync(output, createPdf({ prefix: "changed during source lookup" }));
+      await changed;
+      expect(signal.aborted).toBeFalse();
+      expect(payload[action]).not.toHaveBeenCalled();
+      release(sourcePath);
+      await pending;
+      expect(payload[action]).toHaveBeenCalledOnceWith(sourcePath);
+    });
+  }
+
+  it("revalidates a reported source change before an existing request dispatches", async () => {
+    const output = pdf(),
+      oldSource = source("old.tex"),
+      newSource = source("new.tex");
+    const payload = provider("latex", [[output, oldSource]]);
+    register(payload);
+    const viewer = createViewer(output);
+    await main.updateBuildSource(viewer);
+    let release;
+    payload.resolveSource.and.callFake((filePath) => {
+      if (release) return Promise.resolve(payload.sources.get(filePath));
+      return new Promise((resolve) => {
+        release = resolve;
+        gates.push(resolve);
+      });
+    });
+
+    const pending = main.compileSource(viewer);
+    payload.sources.set(output, newSource);
+    payload.changed(output);
+    release(oldSource);
+    await pending;
+    expect(payload.build).toHaveBeenCalledOnceWith(newSource);
+  });
+
   it("routes F12 and Alt-F12 through the actual LaTeX and Typst service registrations", async () => {
     const output = pdf(),
       tex = source("document.tex"),

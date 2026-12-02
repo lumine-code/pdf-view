@@ -53,7 +53,7 @@ Emit `onDidChangeBuilds` when cached compilation availability, compile-on-save p
 
 ## Resolution and lifetime
 
-PDF View queries all registered providers when a PDF opens, loads, changes its path or changes on disk, when a provider arrives or disappears, and after a provider reports changed sources. It also resolves again before `pdf-view:compile` (F12) or `pdf-view:toggle-compile-on-save` (Alt+F12) runs. A new request cancels the previous one for that viewer. Replies from an obsolete document, removed provider or retired package generation are ignored.
+PDF View queries all registered providers when a PDF opens, loads, changes its path or changes on disk, when a provider arrives or disappears, and after a provider reports changed sources. It also resolves again before `pdf-view:compile` (F12) or `pdf-view:toggle-compile-on-save` (Alt+F12) runs. When the current PDF or its source ownership changes during an action's lookup, PDF View checks ownership again before dispatching that action. A changed PDF path or set of registered providers supersedes the pending lookup. Replies from an obsolete document, removed provider or retired package generation are ignored.
 
 Only one matching provider enables either action. Missing and ambiguous ownership leave them unavailable rather than selecting a provider by registration order. Command availability and checked state use the cached resolution and the corresponding provider queries, so opening menus or checking a key binding performs no filesystem discovery. Activity and policy events update reload coordination, availability and checked state without starting another ownership scan.
 
