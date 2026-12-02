@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { CompositeDisposable, Emitter } = require("lumine");
+const { CompositeDisposable, Disposable, Emitter } = require("lumine");
 const { createPdf } = require("./helpers/pdf-fixture");
 
 describe("PDF viewing while a compiler replaces its output", () => {
@@ -82,7 +82,7 @@ describe("PDF viewing while a compiler replaces its output", () => {
     viewer.pdfViewer.update();
   }
 
-  function compiler(file) {
+  function compiler(file, observeBuilding) {
     const events = new Emitter();
     const sourcePath = path.join(directory, "document.tex");
     let building = false;
@@ -96,6 +96,7 @@ describe("PDF viewing while a compiler replaces its output", () => {
       isCompileOnSaveEnabled: () => false,
       toggleCompileOnSave: () => null,
       isBuilding: (pdfPath) => building && pdfPath === file,
+      observeBuilding,
       onDidChangeBuilds: (callback) => events.on("builds", callback),
       onDidChangeSources: (callback) => events.on("sources", callback),
     };
@@ -150,6 +151,39 @@ describe("PDF viewing while a compiler replaces its output", () => {
     await rendered(2);
     expect(reportError).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
+  }, 60000);
+
+  it("keeps the PDF through a profile-wide write and reloads despite unchanged activity events", async () => {
+    const file = await open();
+    const previous = viewer.document;
+    const reload = spyOn(viewer, "reload").and.callThrough();
+    let updateActivity;
+    const building = compiler(file, (pdfPath, callback) => {
+      expect(pdfPath).toBe(file);
+      updateActivity = callback;
+      return new Disposable();
+    });
+    lumine.config.set("pdf-view.autoRefresh", true);
+    const changed = new Promise((resolve) => subscriptions.add(viewer.onDidChangeFile(resolve)));
+    fs.truncateSync(file, 0);
+    await changed;
+    await window.timeoutPromise(500);
+    expect(viewer.document).toBe(previous);
+    expect(reload).not.toHaveBeenCalled();
+
+    updateActivity(true);
+    fs.writeFileSync(file, createPdf({ pages: 2 }));
+    expect(reload).not.toHaveBeenCalled();
+    const repeatedEvents = setInterval(() => building(false), 75);
+    try {
+      updateActivity(false);
+      await conditionPromise(() => reload.calls.count() === 1, "reload after shared writer", 3000);
+      await reload.calls.mostRecent().returnValue;
+    } finally {
+      clearInterval(repeatedEvents);
+    }
+    expect(viewer.document).not.toBe(previous);
+    expect(viewer.getPageCount()).toBe(2);
   }, 60000);
 
   it("keeps the displayed generation usable while a replacement is pending and freezes the replacement's bytes too", async () => {

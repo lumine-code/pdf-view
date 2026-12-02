@@ -38,6 +38,7 @@ interface PdfBuildProvider {
   isCompileOnSaveEnabled(sourcePath: string): boolean;
   toggleCompileOnSave(sourcePath: string): unknown | Promise<unknown>;
   isBuilding(pdfPath: string): boolean;
+  observeBuilding?(pdfPath: string, callback: (building: boolean) => void): Disposable;
   onDidChangeBuilds(callback: () => void): Disposable;
   onDidChangeSources(callback: (change?: { pdfPath?: string }) => void): Disposable;
 }
@@ -46,6 +47,8 @@ interface PdfBuildProvider {
 `id` is a stable provider identifier, normally its package name. `name` identifies the owning tools. `resolveSource` returns the canonical source path when the provider recognizes the PDF, or `null` otherwise. It may inspect files asynchronously and must honor cancellation. The optional `sourcePath` is a previously resolved hint for that same provider; it is not proof of ownership and must be verified. Providers do not borrow the active editor to identify a PDF.
 
 `canBuild`, `canToggleCompileOnSave`, `isCompileOnSaveEnabled` and `isBuilding` are synchronous, side-effect-free queries of cached state. They must not perform filesystem discovery or start work. `canBuild` reports whether a resolved source can be compiled now. `canToggleCompileOnSave` reports whether its automatic compilation policy can be changed, and `isCompileOnSaveEnabled` supplies the checked menu state. `isBuilding` reports whether this provider is currently writing the given PDF, including preparation and result collection; several builds must keep it true until all matching work has finished. The viewer pauses automatic reloads while any provider reports that its PDF is being built.
+
+Providers can implement `observeBuilding` to report all writers for that PDF, including writers in other windows of the same profile. Return the subscription immediately and deliver the initial state, including `false` when the PDF has no writer, followed by any changes. The viewer uses this observation when available and uses `isBuilding` otherwise. It pauses automatic reload while waiting for the initial report and while the PDF has a writer. Changing the viewed PDF, closing the viewer or withdrawing the provider disposes the subscription.
 
 `build` starts compilation and `toggleCompileOnSave` changes the source's automatic compilation policy through the provider's own implementation. PDF View treats their return values, including booleans, as opaque and reports thrown errors or promise rejections through its normal error channel. Compiler providers can call the shared Tasks service without exposing that service to PDF View. These actions leave focus and Tasks panel visibility unchanged.
 

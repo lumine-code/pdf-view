@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { Emitter, CompositeDisposable } = require("lumine");
+const { Emitter, CompositeDisposable, Disposable } = require("lumine");
 const { createPdf } = require("./helpers/pdf-fixture");
 
 describe("PDF viewer ownership and service lifetimes", () => {
@@ -186,6 +186,7 @@ describe("PDF viewer ownership and service lifetimes", () => {
     subscriptions.add(main.consumePdfBuildProvider(service));
     const unrelated = service.start("unrelated", [path.join(directory, "elsewhere.pdf")]);
     expect(viewer.builds.size).toBe(0);
+    expect(refresh).not.toHaveBeenCalled();
     const first = service.start("latex-custom-output");
     const second = service.start("typst-custom-output");
     expect(viewer.builds.size).toBe(1);
@@ -195,9 +196,74 @@ describe("PDF viewer ownership and service lifetimes", () => {
     expect(viewer.builds.size).toBe(1);
     service.finish(unrelated);
     expect(viewer.builds.size).toBe(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
     service.finish(second, "cancelled");
     expect(viewer.builds.size).toBe(0);
-    expect(refresh).toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps observing the selected PDF while the provider has a live service edge", async () => {
+    const viewer = createViewer();
+    const service = buildService();
+    const query = spyOn(service, "isBuilding").and.callThrough();
+    const activityReports = [];
+    service.observeBuilding = (pdfPath, callback) => {
+      const dispose = jasmine.createSpy("dispose output observation");
+      activityReports.push({ pdfPath, callback, dispose });
+      return new Disposable(dispose);
+    };
+    const first = main.consumePdfBuildProvider(service);
+    const second = main.consumePdfBuildProvider(service);
+    subscriptions.add(first, second);
+    expect(activityReports.length).toBe(1);
+    expect(activityReports[0].pdfPath).toBe(file);
+    expect(viewer.builds.size).toBe(1);
+    const original = activityReports[0];
+    original.callback(false);
+    expect(viewer.builds.size).toBe(0);
+    const local = service.start("local");
+    expect(viewer.builds.size).toBe(0);
+    original.callback(true);
+    first.dispose();
+    expect(original.dispose).not.toHaveBeenCalled();
+    service.finish(local);
+    expect(viewer.builds.size).toBe(1);
+    original.callback(false);
+    expect(viewer.builds.size).toBe(0);
+
+    const other = path.join(directory, "other.pdf");
+    viewer.setPath(other);
+    expect(original.dispose).toHaveBeenCalledTimes(1);
+    const replacement = activityReports[1];
+    expect(replacement.pdfPath).toBe(other);
+    replacement.callback(false);
+    original.callback(true);
+    expect(viewer.builds.size).toBe(0);
+    const copy = viewer.copy();
+    observations.add(copy.fileObservation);
+    const copied = activityReports[2];
+    expect(copied.pdfPath).toBe(other);
+    await copy.destroy();
+    expect(copied.dispose).toHaveBeenCalledTimes(1);
+    copied.callback(true);
+    second.dispose();
+    expect(replacement.dispose).toHaveBeenCalledTimes(1);
+    replacement.callback(true);
+    expect(viewer.builds.size).toBe(0);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("does not requery unrelated providers when cached activity changes", () => {
+    const viewer = createViewer();
+    const first = buildService();
+    const second = buildService();
+    const query = spyOn(second, "isBuilding").and.callThrough();
+    subscriptions.add(main.consumePdfBuildProvider(first), main.consumePdfBuildProvider(second));
+    query.calls.reset();
+    const job = first.start("first");
+    first.finish(job);
+    expect(viewer.builds.size).toBe(0);
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("attaches active jobs when the service arrives and when a viewer opens later", () => {
