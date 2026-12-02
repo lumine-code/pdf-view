@@ -204,11 +204,14 @@ describe("PDF source builds through registered compiler providers", () => {
     register(other);
     await main.updateBuildSource(viewer);
     expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeFalse();
+    expect(viewer.getBuildTarget()).toEqual(hint);
+    expect(viewer.getResolvedBuildTarget()).toBeNull();
     expect(other.resolveSource.calls.mostRecent().args[1].sourcePath).toBeUndefined();
     const payload = provider("latex", [[output, sourcePath]]);
     register(payload);
     await main.updateBuildSource(viewer);
     expect(payload.resolveSource.calls.mostRecent().args[1].sourcePath).toBe(sourcePath);
+    expect(viewer.getResolvedBuildTarget()).toEqual(hint);
     const copy = viewer.copy(),
       restored = main.deserialize(viewer.serialize());
     observations.add(copy.fileObservation);
