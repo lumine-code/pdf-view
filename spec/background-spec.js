@@ -22,18 +22,35 @@ describe("PDF background and paper edges", () => {
     viewer = null;
   });
 
-  async function open() {
+  async function mount() {
     const file = path.join(directory, "document.pdf");
     fs.writeFileSync(file, createPdf({ pages: 2 }));
     viewer = main.createViewer(file);
     viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
     await lumine.workspace.open(viewer);
-    await viewer.whenReady();
   }
 
-  it("follows the theme behind the white paper", async () => {
-    await open();
-    viewer.element.style.setProperty("--app-background-color", "rgb(12, 34, 56)");
+  it("uses the pane background while loading and the app background behind the white paper", async () => {
+    const PdfDocument = require("../lib/document");
+    const open = PdfDocument.prototype.open;
+    const { promise: waiting, resolve: release } = Promise.withResolvers();
+    spyOn(PdfDocument.prototype, "open").and.callFake(async function (...args) {
+      await waiting;
+      return open.apply(this, args);
+    });
+    try {
+      await mount();
+      viewer.element.style.setProperty("--pane-item-background-color", "rgb(65, 43, 21)");
+      viewer.element.style.setProperty("--app-background-color", "rgb(12, 34, 56)");
+      expect(viewer.statusElement.textContent).toBe("Loading PDF…");
+      expect(viewer.statusElement.hidden).toBe(false);
+      expect(getComputedStyle(viewer.viewport).backgroundColor).toBe("rgb(65, 43, 21)");
+      expect(getComputedStyle(viewer.statusElement).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    } finally {
+      release();
+    }
+    await viewer.whenReady();
+    expect(viewer.statusElement.hidden).toBe(true);
     expect(getComputedStyle(viewer.viewport).backgroundColor).toBe("rgb(12, 34, 56)");
     expect(getComputedStyle(viewer.viewport).backgroundImage).toBe("none");
     const page = viewer.pagesElement.querySelector(".page");
@@ -42,7 +59,8 @@ describe("PDF background and paper edges", () => {
   });
 
   it("keeps pages borderless before and after rendering without changing canvas geometry", async () => {
-    await open();
+    await mount();
+    await viewer.whenReady();
     const page = viewer.pagesElement.querySelector(".page");
     const expectNoBorder = () => {
       const style = getComputedStyle(page);

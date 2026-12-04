@@ -17,6 +17,10 @@
   anchor-scope: all;
 }
 
+.pdf-view.is-loading .pdf-view-container {
+  background-color: var(--pane-item-background-color);
+}
+
 .pdf-view .pdfViewer {
   width: max-content;
   min-width: 100%;
@@ -219,6 +223,10 @@
   overflow-wrap: anywhere;
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+.pdf-view.is-loading .pdf-view-status {
+  background-color: transparent;
 }
 
 .pdf-view .pdf-view-status:empty,
