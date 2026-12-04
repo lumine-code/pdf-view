@@ -217,22 +217,24 @@ describe("Native PDF pending pane item reuse", () => {
     expect(viewer.builds.size).toBe(0);
   }, 30000);
 
-  it("preserves zoom and rotation preferences and starts a new file on its first page", async () => {
+  it("resets to the configured zoom and opens the new PDF on page one with the current rotation", async () => {
     const viewer = await open(fixture("first.pdf", { pages: 5 }));
     viewer.setScale(1.25);
     lumine.commands.dispatch(viewer.viewport, "pdf-view:rotate-clockwise");
     viewer.goToPage(4);
     expect(viewer.getCurrentPage()).toBe(4);
+    lumine.config.set("pdf-view.defaultZoom", "page-width");
 
     expect(await open(fixture("second.pdf", { pages: 3 }))).toBe(viewer);
 
     expect(viewer.getCurrentPage()).toBe(1);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.25, 5);
+    expect(viewer.getViewState().scaleValue).toBe("page-width");
     expect(viewer.pdfViewer.pagesRotation).toBe(90);
     expect(viewer.viewport.scrollTop).toBeLessThan(2);
   }, 30000);
 
-  it("applies a new file URL's named destination rather than the previous scroll position", async () => {
+  it("applies a named destination at the new PDF's configured zoom", async () => {
+    lumine.config.set("pdf-view.defaultZoom", "page-actual");
     const viewer = await open(fixture("first.pdf", { pages: 5 }));
     viewer.setScale(1.25);
     viewer.goToPage(4);
@@ -248,12 +250,24 @@ describe("Native PDF pending pane item reuse", () => {
     expect(await open(address.href)).toBe(viewer);
 
     expect(viewer.getURI()).toBe(`${second}#nameddest=target`);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.25, 5);
+    expect(viewer.pdfViewer.currentScale).toBe(1);
     await conditionPromise(
       () => viewer.location?.pageNumber === 3 && Math.abs(viewer.location.top - 210) < 2,
       "new PDF destination coordinates",
       10000,
     );
+  }, 30000);
+
+  it("applies an explicit page and zoom from the replacement PDF URL", async () => {
+    const viewer = await open(fixture("first.pdf", { pages: 4 }));
+    await viewer.setScale("page-fit");
+    const address = pathToFileURL(fixture("second.pdf", { pages: 4 }));
+    address.hash = "page=2&zoom=150";
+
+    expect(await open(address.href)).toBe(viewer);
+
+    expect(viewer.getCurrentPage()).toBe(2);
+    expect(viewer.getViewState().scaleValue).toBe("1.5");
   }, 30000);
 
   it("recognizes the same normalized file URL and explicit fragment without reparsing it", async () => {
