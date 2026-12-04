@@ -507,8 +507,7 @@ describe("PDF viewing controls", () => {
     expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.1, 8);
     keymapEvent(viewer.viewport, "+");
     expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.21, 8);
-    const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
-    keymapEvent(viewer.viewport, "+", modifier);
+    lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-next-level");
     expect(viewer.pdfViewer.currentScale).toBe(1.25);
     expect(viewer.toolbar.scaleInput.value).toBe("125%");
     expect(viewer.zoomAnimation.active).toBe(false);
@@ -748,11 +747,13 @@ describe("PDF viewing controls", () => {
     await viewer.zoomAnimation.promise;
   });
 
-  it("keeps ordinary zoom relative and steps modifier shortcuts through the menu levels", async () => {
+  it("keeps ordinary zoom relative and steps preset commands through the menu levels", async () => {
     setMotion(false);
     await open(3);
     const run = spyOn(main, "run").and.callThrough();
-    const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
+    const next = () => lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-next-level");
+    const previous = () =>
+      lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-previous-level");
     viewer.setScale(1);
     keymapEvent(viewer.viewport, "+");
     expect(viewer.zoomAnimation.targetScale).toBeCloseTo(1.1, 8);
@@ -761,28 +762,70 @@ describe("PDF viewing controls", () => {
     await run.calls.mostRecent().returnValue;
 
     viewer.setScale(1);
-    keymapEvent(viewer.viewport, "+", modifier);
+    next();
     expect(viewer.zoomAnimation.targetScale).toBe(1.25);
-    keymapEvent(viewer.viewport, "+", modifier);
+    next();
     expect(viewer.zoomAnimation.targetScale).toBe(1.5);
-    keymapEvent(viewer.viewport, "-", modifier);
+    previous();
     expect(viewer.zoomAnimation.targetScale).toBe(1.25);
     expect(viewer.toolbar.scaleInput.value).toBe("125%");
     await run.calls.mostRecent().returnValue;
 
     viewer.setScale(0.73);
-    keymapEvent(viewer.viewport, "+", modifier);
+    next();
     await run.calls.mostRecent().returnValue;
     expect(viewer.pdfViewer.currentScale).toBe(0.75);
     viewer.setScale(0.73);
-    keymapEvent(viewer.viewport, "-", modifier);
+    previous();
     await run.calls.mostRecent().returnValue;
     expect(viewer.pdfViewer.currentScale).toBe(0.5);
-    keymapEvent(viewer.viewport, "-", modifier);
+    previous();
     expect(viewer.pdfViewer.currentScale).toBe(0.5);
     viewer.setScale(4);
-    keymapEvent(viewer.viewport, "+", modifier);
+    next();
     expect(viewer.pdfViewer.currentScale).toBe(4);
+  });
+
+  it("routes zoom shortcuts to the PDF or the window according to the modifier", async () => {
+    setMotion(true);
+    await open(3);
+    const presentation = lumine.workspace.getWindowForElement(viewer.viewport);
+    const zoomIn = spyOn(presentation, "zoomIn");
+    const zoomOut = spyOn(presentation, "zoomOut");
+    const resetZoom = spyOn(presentation, "resetZoom");
+    const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
+    const { pageInput, scaleInput } = viewer.toolbar;
+
+    for (const [key, scale] of [
+      ["+", 1.65],
+      ["=", 1.65],
+      ["-", 1.5 / 1.1],
+      ["_", 1.5 / 1.1],
+      ["0", 1],
+      ["numpad0", 1],
+    ]) {
+      viewer.setScale(1.5);
+      for (const field of [pageInput, scaleInput]) {
+        expect(keymapEvent(field, key).defaultPrevented).toBe(false);
+      }
+      expect(viewer.pdfViewer.currentScale).toBe(1.5);
+      expect(keymapEvent(viewer.viewport, key).defaultPrevented).toBe(true);
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(scale, 8);
+    }
+    expect(zoomIn).not.toHaveBeenCalled();
+    expect(zoomOut).not.toHaveBeenCalled();
+    expect(resetZoom).not.toHaveBeenCalled();
+
+    viewer.setScale(1.5);
+    for (const target of [viewer.viewport, pageInput, scaleInput]) {
+      for (const key of ["+", "=", "-", "_", "0", "numpad0"]) {
+        expect(keymapEvent(target, key, modifier).defaultPrevented).toBe(true);
+      }
+    }
+    expect(zoomIn).toHaveBeenCalledTimes(6);
+    expect(zoomOut).toHaveBeenCalledTimes(6);
+    expect(resetZoom).toHaveBeenCalledTimes(6);
+    expect(viewer.pdfViewer.currentScale).toBe(1.5);
   });
 
   it("captures right-clicks on other controls without opening the document menu", async () => {
