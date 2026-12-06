@@ -1,11 +1,16 @@
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
 const workspace = path.dirname(root);
 const source = process.env.LUMINE_RESOURCE_PATH || path.join(workspace, "lumine");
-const home = path.join(root, ".dev", "preview-home");
+const electron = require(path.join(source, "node_modules", "electron"));
+const port = Number(process.env.PDF_VIEW_PREVIEW_PORT || 0);
+if (port && (!Number.isInteger(port) || port < 1024 || port > 65535))
+  throw new Error("PDF_VIEW_PREVIEW_PORT must be a port between 1024 and 65535");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-preview-"));
 const packages = path.join(home, "packages");
 fs.mkdirSync(packages, { recursive: true });
 for (const name of [
@@ -46,12 +51,9 @@ const env = {
 };
 delete env.CI;
 delete env.ELECTRON_RUN_AS_NODE;
-const port = Number(process.env.PDF_VIEW_PREVIEW_PORT || 0);
-if (port && (!Number.isInteger(port) || port < 1024 || port > 65535))
-  throw new Error("PDF_VIEW_PREVIEW_PORT must be a port between 1024 and 65535");
 const log = fs.openSync(path.join(home, "preview.log"), "a");
 const child = spawn(
-  require(path.join(source, "node_modules", "electron")),
+  electron,
   [
     "--no-sandbox",
     ...(port ? [`--remote-debugging-port=${port}`] : []),
@@ -69,4 +71,4 @@ child.on("error", (error) => {
 child.unref();
 fs.closeSync(log);
 fs.writeFileSync(path.join(home, "preview.pid"), String(child.pid));
-console.log("PDF View preview launched with an isolated local profile.");
+console.log(`PDF View preview profile at ${home}`);

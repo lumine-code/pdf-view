@@ -102,10 +102,14 @@ if (process.env.PDF_VIEW_BENCH_FILE) {
         };
         const output =
           process.env.PDF_VIEW_BENCH_OUTPUT ||
-          path.join(__dirname, "..", ".dev", "performance.json");
+          path.join(
+            fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-benchmark-")),
+            "performance.json",
+          );
         fs.mkdirSync(path.dirname(output), { recursive: true });
         fs.writeFileSync(output, JSON.stringify(report, null, 2) + "\n");
         console.log("PDF benchmark", JSON.stringify(report));
+        console.log(`PDF benchmark report at ${output}`);
         expect(report.pages).toBeGreaterThan(0);
         expect(report.pending).toBe(false);
         expect(report.renderedCanvases).toBeLessThan(20);

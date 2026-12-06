@@ -1,12 +1,12 @@
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const packageRoot = path.resolve(__dirname, "..");
 const source = process.env.LUMINE_RESOURCE_PATH || path.resolve(packageRoot, "..", "lumine");
 const electron = require(path.join(source, "node_modules", "electron"));
-const home = path.join(packageRoot, ".dev", "test-home");
-fs.mkdirSync(home, { recursive: true });
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-test-"));
 const env = {
   ...process.env,
   LUMINE_HOME: home,
@@ -40,6 +40,11 @@ child.on("error", (error) => {
   console.error(error);
   process.exitCode = 1;
 });
-child.on("exit", (code) => {
+child.on("close", (code) => {
   process.exitCode = code ?? 1;
+  try {
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch (error) {
+    console.warn(error);
+  }
 });

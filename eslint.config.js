@@ -8,7 +8,7 @@ const runtimeModules = ["lumine"];
 
 module.exports = [
   {
-    ignores: ["node_modules/**", ".dev/**", "demo/**"],
+    ignores: ["node_modules/**", "demo/**", ".*/**", "!.github/", "!.github/**"],
   },
   js.configs.recommended,
   n.configs["flat/recommended-script"],
