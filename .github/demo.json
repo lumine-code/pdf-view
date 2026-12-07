@@ -1,9 +1,9 @@
 {
   "title": "pdf-view",
   "description": "Read a generated signal report in the PDF viewer.",
-  "recordedOn": "2026-11-21",
-  "sourceRevision": "a7ff3de67c0b7376046103173e578e37bf56c49d",
-  "themeSourceRevision": "e477cb9a3576f124b0d415183e8d608fbae0182e",
+  "recordedOn": "2026-12-07",
+  "sourceRevision": "c68a0476c6808abc4cc7820da2ff501c56fcde42",
+  "themeSourceRevision": "5591ab4c423b316c073066d397263416af6adb46",
   "mode": "normal",
   "fontSettings": "default",
   "scenario": "demo.js",
@@ -11,8 +11,8 @@
   "environment": {
     "platform": "win32",
     "arch": "x64",
-    "electron": "45.4.1",
-    "chrome": "156.0.8078.100",
+    "electron": "45.6.1",
+    "chrome": "156.0.8078.129",
     "devicePixelRatio": 1,
     "locale": "en-GB",
     "fontFamily": "Fira Code, Menlo, DejaVu Sans Mono, Consolas, monospace",
@@ -21,25 +21,25 @@
   },
   "viewport": { "width": 1200, "height": 760 },
   "cornerRadius": 10,
-  "privacy": { "version": 1, "location": "workspace-scratch", "textChecked": true },
+  "privacy": { "version": 1, "location": "local-scratch", "textChecked": true },
   "sources": {
     "editor": {
-      "revision": "cf34da37fdbcc4f64bb7f28a3aeec9dc2f84f78d",
-      "dirty": true,
-      "workingTreeHash": "cc4aac29731b750f6dae1bbbdee78ff23b50366519c108e55762d9b40ed06b30"
+      "revision": "9b79ba17dfe370807d924fb043f459d734006ba1",
+      "dirty": false,
+      "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "package": {
-      "revision": "a7ff3de67c0b7376046103173e578e37bf56c49d",
+      "revision": "c68a0476c6808abc4cc7820da2ff501c56fcde42",
       "dirty": true,
-      "workingTreeHash": "1182521de9b0b322e8aaf4db6a836f8a3372cb2186cfb82efe05fa23a4c06a2f"
+      "workingTreeHash": "ae3c30670642de88fc6e1593eb646d56d3dfc7ffa7a2b4d6e2b29d63bf8eae16"
     },
     "pdf-view": {
-      "revision": "a7ff3de67c0b7376046103173e578e37bf56c49d",
+      "revision": "c68a0476c6808abc4cc7820da2ff501c56fcde42",
       "dirty": true,
-      "workingTreeHash": "1182521de9b0b322e8aaf4db6a836f8a3372cb2186cfb82efe05fa23a4c06a2f"
+      "workingTreeHash": "ae3c30670642de88fc6e1593eb646d56d3dfc7ffa7a2b4d6e2b29d63bf8eae16"
     },
     "one-theme": {
-      "revision": "e477cb9a3576f124b0d415183e8d608fbae0182e",
+      "revision": "5591ab4c423b316c073066d397263416af6adb46",
       "dirty": false,
       "workingTreeHash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     }
@@ -60,7 +60,7 @@
       "label": "Read a generated signal report in the PDF viewer.",
       "width": 1200,
       "height": 760,
-      "sha256": "5446d9025a151c5e0acc16a62c188f29ec891e8611282fcfe1faf6889954f4da"
+      "sha256": "b3ba690be9b07ba19b2588b53084ca43cae11e35700142467b66620c0d342b5a"
     }
   ]
 }

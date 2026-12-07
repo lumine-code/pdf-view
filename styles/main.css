@@ -46,8 +46,9 @@
   inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
   z-index: 1;
   position-visibility: anchors-visible;
+  /* The outline sits outside the paper. Clip anything left by PDF.js rounding. */
   outline: 1px solid var(--base-border-color);
-  outline-offset: -1px;
+  clip-path: inset(var(--pdf-view-frame-clip, -1px));
   pointer-events: none;
 }
 

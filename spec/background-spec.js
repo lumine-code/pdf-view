@@ -22,11 +22,11 @@ describe("PDF background and paper edges", () => {
     viewer = null;
   });
 
-  async function mount() {
+  async function mount(width = 1000, height = 800, pages = 2) {
     const file = path.join(directory, "document.pdf");
-    fs.writeFileSync(file, createPdf({ pages: 2 }));
+    fs.writeFileSync(file, createPdf({ pages }));
     viewer = main.createViewer(file);
-    viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+    viewer.element.style.cssText = `position:absolute;width:${width}px;height:${height}px;top:0;left:0`;
     await lumine.workspace.open(viewer);
   }
 
@@ -58,7 +58,7 @@ describe("PDF background and paper edges", () => {
     expect(getComputedStyle(page).backgroundColor).toBe("rgb(255, 255, 255)");
   });
 
-  it("keeps pages borderless before and after rendering without changing canvas geometry", async () => {
+  it("keeps the paper itself border-free without changing canvas geometry", async () => {
     await mount();
     await viewer.whenReady();
     const page = viewer.pagesElement.querySelector(".page");
@@ -75,5 +75,87 @@ describe("PDF background and paper edges", () => {
     expect(
       Math.abs(page.getBoundingClientRect().width - viewer.pdfViewer.getPageView(0).viewport.width),
     ).toBeLessThan(1.1);
+  });
+
+  it("draws the page frame outside the paper so width fitting clips the sides", async () => {
+    // A Letter sheet measures exactly 816 CSS pixels wide at 100%.
+    await mount(816);
+    await viewer.whenReady();
+    const { viewport, pageFrames } = viewer;
+    const frame = pageFrames.firstElementChild;
+    const style = getComputedStyle(frame);
+    expect(style.outlineStyle).toBe("solid");
+    expect(style.outlineWidth).toBe("1px");
+    expect(style.outlineOffset).toBe("0px");
+
+    for (const preset of ["auto-width", "page-width"]) {
+      viewer.setScale(0.75);
+      const bounds = viewport.getBoundingClientRect();
+      const narrow = frame.getBoundingClientRect();
+      expect(narrow.left - 1).toBeGreaterThan(bounds.left);
+      expect(narrow.right + 1).toBeLessThan(bounds.right);
+
+      await viewer.setScale(preset);
+      const fitted = frame.getBoundingClientRect();
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(1);
+      expect(fitted.left).toBeCloseTo(bounds.left, 1);
+      expect(fitted.right).toBeCloseTo(bounds.right, 1);
+      expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+    }
+  });
+
+  it("fits the unframed paper height in both height-limited presets", async () => {
+    // A Letter sheet measures exactly 1056 CSS pixels tall at 100%.
+    await mount(1000, 1056);
+    await viewer.whenReady();
+    const { viewport, pageFrames } = viewer;
+    const frame = pageFrames.firstElementChild;
+    const bounds = viewport.getBoundingClientRect();
+
+    for (const preset of ["page-height", "page-fit"]) {
+      viewer.setScale(0.75);
+      viewport.scrollTop = 0;
+      expect(frame.getBoundingClientRect().bottom + 1).toBeLessThan(bounds.bottom);
+
+      await viewer.setScale(preset);
+      viewport.scrollTop = 0;
+      const fitted = frame.getBoundingClientRect();
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(1);
+      expect(fitted.top).toBeCloseTo(bounds.top, 1);
+      expect(fitted.bottom).toBeCloseTo(bounds.bottom, 1);
+      expect(fitted.left - 1).toBeGreaterThan(bounds.left);
+      expect(fitted.right + 1).toBeLessThan(bounds.right);
+    }
+  });
+
+  it("clips fitted edges even when PDF.js rounds the paper away from the viewport", async () => {
+    await mount(815, 1100, 3);
+    await viewer.whenReady();
+    const { viewport, pageFrames, pdfViewer } = viewer;
+    const second = pdfViewer.getPageView(1).div;
+    viewport.scrollTop = second.offsetTop - 12;
+    await conditionPromise(() => second.querySelector("canvas"), "rendered second PDF page", 10000);
+
+    // PDF.js rounds in steps determined by the output scale and pixel ratio.
+    second.style.setProperty("--scale-round-x", "4px");
+    pdfViewer.update();
+    const bounds = viewport.getBoundingClientRect();
+    const rounded = second.getBoundingClientRect();
+    expect(rounded.left - bounds.left).toBeGreaterThan(1);
+    expect(bounds.right - rounded.right).toBeGreaterThan(1);
+    expect(getComputedStyle(pageFrames.children[1]).clipPath).toBe("inset(-1px 1px)");
+
+    viewer.element.style.width = "1000px";
+    viewer.element.style.height = "1055px";
+    viewport.scrollTop = 0;
+    await viewer.setScale("page-height");
+    viewport.scrollTop = 0;
+    const first = pdfViewer.getPageView(0).div;
+    first.style.setProperty("--scale-round-y", "4px");
+    pdfViewer.update();
+    expect(
+      viewport.getBoundingClientRect().bottom - first.getBoundingClientRect().bottom,
+    ).toBeGreaterThan(1);
+    expect(getComputedStyle(pageFrames.firstElementChild).clipPath).toBe("inset(1px -1px)");
   });
 });
