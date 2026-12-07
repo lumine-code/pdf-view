@@ -17,6 +17,12 @@
   anchor-scope: all;
 }
 
+.pdf-view > .lumine-scrollbar-overlay {
+  /* The viewport fills the pane, so the rail can follow its edge before the next measurement. */
+  right: 0;
+  width: auto !important;
+}
+
 .pdf-view.is-loading .pdf-view-container {
   background-color: var(--pane-item-background-color);
 }

@@ -195,6 +195,29 @@ describe("PDF overview through scrollmap.widget", () => {
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
   });
 
+  it("projects zoomed pages against the current scroll height before the scrollbar updates", async () => {
+    lumine.config.set(MAX_DEPTH_CONFIG, 2);
+    const widget = await create();
+    const previousGeometry = lumine.scrollbars.getGeometry(viewer.viewport);
+    lumine.scrollbars.getGeometry.withArgs(viewer.viewport).and.returnValue(previousGeometry);
+    metrics.width = 360;
+    metrics.total = 1200;
+    pageViews[1].div.getBoundingClientRect = () => ({
+      top: 40 + 320 - viewer.viewport.scrollTop,
+      height: 600,
+    });
+    viewer.pdfViewer.currentScale = 0.6;
+    viewer.eventBus.emit("scalechanging");
+    await lumine.views.getNextUpdatePromise();
+
+    expect(widget.items.find((item) => item.cls === "marker-pdf-h2").prc).toBeCloseTo(
+      (500 / 1200) * 100,
+    );
+    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBeCloseTo(
+      (320 / 1200) * 100,
+    );
+  });
+
   it("drops stale document markers on reload and refreshes when hidden views become visible", async () => {
     const widget = await create();
     viewer.pdfDocument = { numPages: 3 };
@@ -412,6 +435,36 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     expect(main.owner.scrollmaps.has(copy)).toBe(false);
     expect(main.owner.scrollmaps.get(original)).toBe(originalMap);
     expect(originalMap.destroyed).toBe(false);
+  }, 15000);
+
+  it("keeps the scrollmap track at the PDF edge throughout a pane resize", async () => {
+    const workspace = lumine.workspace.getElement();
+    const previousStyle = workspace.style.cssText;
+    workspace.style.cssText = "position:fixed;left:0;top:0;width:800px;height:500px";
+    try {
+      const pane = lumine.workspace.getActivePane();
+      const viewer = createViewer();
+      await lumine.workspace.open(viewer, { pane });
+      pane.splitRight({ activate: false });
+      const track = lumine.scrollbars.getVerticalTrack(viewer.viewport);
+      const rightEdge = (element) => element.getBoundingClientRect().right;
+      await conditionPromise(
+        () => track.clientWidth > 0 && Math.abs(rightEdge(track) - rightEdge(viewer.viewport)) < 1,
+        "shared PDF scrollbar track",
+      );
+
+      let previousEdge = rightEdge(viewer.viewport);
+      for (const scale of [0.5, 2]) {
+        pane.setFlexScale(scale);
+        // Check the new layout before the scrollbar manager's next update.
+        const edge = rightEdge(viewer.viewport);
+        expect(edge).not.toBe(previousEdge);
+        expect(rightEdge(track)).toBeCloseTo(edge, 0);
+        previousEdge = edge;
+      }
+    } finally {
+      workspace.style.cssText = previousStyle;
+    }
   }, 15000);
 });
 it("styles marker layers without requiring a particular overview renderer", async () => {
