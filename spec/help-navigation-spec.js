@@ -196,7 +196,7 @@ describe("PDF help navigation integration", () => {
         "launcher:open-new-window",
       );
 
-      expect((await list.runAction("launcher:open-current")).status).toBe("success");
+      expect((await list.confirmSelection()).status).toBe("success");
       expect(service.open.calls.count()).toBe(opensBefore + 1);
       const [openedPath, options] = service.open.calls.mostRecent().args;
       expect(openedPath).toBe(file);
@@ -232,7 +232,7 @@ describe("PDF help navigation integration", () => {
       expect(list.getAvailableActions().map(({ command }) => command)).toContain(
         "launcher:open-new-window",
       );
-      expect((await list.runAction("launcher:open-current")).status).toBe("success");
+      expect((await list.confirmSelection()).status).toBe("success");
       expect(service.open.calls.count()).toBe(opensBefore);
       const [openedPath, options] = workspaceOpen.calls.mostRecent().args;
       expect(openedPath).toBe(file);
