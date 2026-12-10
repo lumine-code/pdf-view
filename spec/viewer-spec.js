@@ -26,12 +26,12 @@ describe("Native PDF view", () => {
     fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  async function open(options = {}) {
+  async function open(options = {}, pane = undefined) {
     const file = path.join(directory, "document.pdf");
     fs.writeFileSync(file, createPdf(options));
     viewer = main.createViewer(file);
     viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
-    await lumine.workspace.open(viewer);
+    await lumine.workspace.open(viewer, { pane });
     await viewer.whenReady();
     await conditionPromise(
       () => viewer.pagesElement.querySelector(".page canvas"),
@@ -39,6 +39,18 @@ describe("Native PDF view", () => {
       15000,
     );
     return viewer;
+  }
+
+  function openPageContextMenu() {
+    const page = viewer.pagesElement.querySelector(".page");
+    const rect = page.getBoundingClientRect();
+    const event = new page.ownerDocument.defaultView.MouseEvent("contextmenu", {
+      bubbles: true,
+      clientX: rect.left + 100,
+      clientY: rect.top + 120,
+    });
+    page.dispatchEvent(event);
+    return page;
   }
 
   it("renders a real PDF with a worker, selectable text and native toolbar", async () => {
@@ -174,19 +186,89 @@ describe("Native PDF view", () => {
     const sync = jasmine.createSpy("syncToSource").and.resolveTo(null);
     const service = { syncToSource: sync };
     viewer.getSyncTex = () => service;
-    const page = viewer.pagesElement.querySelector(".page");
-    const rect = page.getBoundingClientRect();
-    const event = new MouseEvent("contextmenu", {
-      bubbles: true,
-      clientX: rect.left + 100,
-      clientY: rect.top + 120,
-    });
-    page.dispatchEvent(event);
+    const page = openPageContextMenu();
     expect(sync).not.toHaveBeenCalled();
     expect(viewer.contextPosition.page).toBe(1);
     lumine.commands.dispatch(page, "pdf-view:synctex");
     expect(sync).toHaveBeenCalledTimes(1);
     expect(sync.calls.mostRecent().args[1]).toBe(1);
+  });
+
+  it("opens inverse SyncTeX beside the PDF and reuses a source only in its window", async () => {
+    const workspace = lumine.workspace;
+    const sourcePath = path.join(directory, "source.tex");
+    fs.writeFileSync(sourcePath, "first\nsecond\nthird");
+    const primary = await workspace.open(sourcePath);
+    const window = await workspace.openEditorWindow({ show: false });
+    const container = window.getEditorContainer();
+    const pdfPane = container.getActivePane();
+    const provider = lumine.packages.serviceHub.provide("latex.synctex", "1.0.0", {
+      syncToSource: async () => ({ file: sourcePath, line: 2, column: 1 }),
+    });
+    try {
+      await open({}, pdfPane);
+      const page = openPageContextMenu();
+      const [source] = await lumine.commands.dispatch(page, "pdf-view:synctex");
+      const sourcePane = workspace.paneForItem(source);
+      expect(source).not.toBe(primary);
+      expect(sourcePane).not.toBe(pdfPane);
+      expect(sourcePane).toBe(pdfPane.findLeftmostSibling());
+      expect(sourcePane.getContainer()).toBe(container);
+      expect(source.getCursorBufferPosition()).toEqual([1, 1]);
+
+      source.setCursorBufferPosition([0, 0]);
+      expect(container.getActivePane()).toBe(sourcePane);
+      const [reused] = await lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
+      expect(reused).toBe(source);
+      expect(source.getCursorBufferPosition()).toEqual([1, 1]);
+      expect(primary.getCursorBufferPosition()).toEqual([0, 0]);
+      expect(container.getPanes().length).toBe(2);
+    } finally {
+      provider.dispose();
+      primary.destroy();
+      await workspace.discardEditorWindows();
+    }
+  });
+
+  it("discards inverse SyncTeX when another window takes focus during the provider request", async () => {
+    const workspace = lumine.workspace;
+    const primary = workspace.getMainWindow();
+    const primaryPane = primary.getEditorContainer().getActivePane();
+    const window = await workspace.openEditorWindow({ show: false });
+    const container = window.getEditorContainer();
+    const pdfPane = container.getActivePane();
+    const sourcePath = path.join(directory, "source.tex");
+    fs.writeFileSync(sourcePath, "first\nsecond\nthird");
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const provider = lumine.packages.serviceHub.provide("latex.synctex", "1.0.0", {
+      syncToSource() {
+        started.resolve();
+        return response.promise;
+      },
+    });
+    let search;
+    try {
+      await open({}, pdfPane);
+      const focusedWindow = spyOn(workspace, "getFocusedWindow").and.returnValue(window);
+      search = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
+      await started.promise;
+      primaryPane.activate();
+      focusedWindow.and.returnValue(primary);
+      response.resolve({ file: sourcePath, line: 2, column: 1 });
+      await search;
+      expect(workspace.getActivePane()).toBe(primaryPane);
+      expect(
+        workspace.getTextEditors().some((editor) => editor.getPath() === sourcePath),
+      ).toBeFalse();
+      expect(container.getPanes()).toEqual([pdfPane]);
+      expect(pdfPane.getActiveItem()).toBe(viewer);
+    } finally {
+      response.resolve(null);
+      await search;
+      provider.dispose();
+      await workspace.discardEditorWindows();
+    }
   });
 
   it("keeps the previous PDF visible when a reload cannot parse the replacement", async () => {

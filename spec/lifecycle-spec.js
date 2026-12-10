@@ -322,6 +322,7 @@ describe("PDF viewer ownership and service lifetimes", () => {
 
   it("discards an in-flight inverse search when its SyncTeX service disappears", async () => {
     const viewer = createViewer();
+    await lumine.workspace.open(viewer);
     let resolve;
     const service = {
       syncToSource: () => new Promise((done) => (resolve = done)),
