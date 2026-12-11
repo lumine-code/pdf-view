@@ -320,23 +320,56 @@ describe("PDF viewer ownership and service lifetimes", () => {
     expect(viewer.getSyncTex()).toBe(a);
   });
 
-  it("discards an in-flight inverse search when its SyncTeX service disappears", async () => {
+  it("aborts the inverse search when its SyncTeX edge retires even if the same service returns", async () => {
     const viewer = createViewer();
     await lumine.workspace.open(viewer);
-    let resolve;
+    const response = Promise.withResolvers();
+    let capturedSignal;
     const service = {
-      syncToSource: () => new Promise((done) => (resolve = done)),
+      syncToSource(_file, _page, _x, _y, { signal }) {
+        capturedSignal = signal;
+        return response.promise;
+      },
       syncToPdf() {},
     };
+    const inactive = main.consumeLatexSyncTex(service);
     const lease = main.consumeLatexSyncTex(service);
-    subscriptions.add(lease);
+    subscriptions.add(inactive, lease);
     viewer.contextPosition = { page: 1, x: 10, y: 20 };
     const open = spyOn(lumine.workspace, "open");
     const search = viewer.syncToSource();
+    inactive.dispose();
+    expect(capturedSignal.aborted).toBeFalse();
     lease.dispose();
-    resolve({ file: path.join(directory, "source.tex"), line: 2, column: 0 });
+    subscriptions.add(main.consumeLatexSyncTex(service));
+    expect(viewer.getSyncTex()).toBe(service);
+    expect(capturedSignal.aborted).toBeTrue();
     await search;
+    response.resolve({ file: path.join(directory, "source.tex"), line: 2, column: 0 });
+    await new Promise((resolve) => setImmediate(resolve));
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("aborts an inverse search on viewer destruction and consumes a late provider failure", async () => {
+    const viewer = createViewer();
+    await lumine.workspace.open(viewer);
+    const response = Promise.withResolvers();
+    let capturedSignal;
+    subscriptions.add(
+      main.consumeLatexSyncTex({
+        syncToSource(_file, _page, _x, _y, { signal }) {
+          capturedSignal = signal;
+          return response.promise;
+        },
+      }),
+    );
+    viewer.contextPosition = { page: 1, x: 10, y: 20 };
+    const search = viewer.syncToSource();
+    const destroyed = viewer.destroy();
+    expect(capturedSignal.aborted).toBeTrue();
+    await search;
+    response.reject(new Error("expired inverse lookup"));
+    await destroyed;
   });
 
   it("does not let a retired viewer-observer lease remove the new generation's callback", async () => {

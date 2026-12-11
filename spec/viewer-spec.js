@@ -230,6 +230,46 @@ describe("Native PDF view", () => {
     }
   });
 
+  it("only navigates for the latest inverse SyncTeX click if the provider ignores cancellation", async () => {
+    await open();
+    const workspace = lumine.workspace;
+    const pdfPane = workspace.paneForItem(viewer);
+    const oldPath = path.join(directory, "old-source.tex");
+    const newPath = path.join(directory, "latest-source.tex");
+    for (const file of [oldPath, newPath]) fs.writeFileSync(file, "first\nsecond\nthird");
+
+    const requests = [];
+    const provider = lumine.packages.serviceHub.provide("latex.synctex", "1.0.0", {
+      syncToSource(_file, _page, _x, _y, { signal }) {
+        const response = Promise.withResolvers();
+        requests.push({ signal, response });
+        return response.promise;
+      },
+    });
+    try {
+      const firstSearch = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
+      const secondSearch = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
+      expect(requests.length).toBe(2);
+      expect(requests[0].signal.aborted).toBeTrue();
+      expect(requests[1].signal.aborted).toBeFalse();
+      expect(await firstSearch).toEqual([undefined]);
+
+      requests[1].response.resolve({ file: newPath, line: 3, column: 1 });
+      const [editor] = await secondSearch;
+      expect(editor.getPath()).toBe(newPath);
+      expect(editor.getCursorBufferPosition()).toEqual([2, 1]);
+      expect(workspace.paneForItem(editor)).toBe(pdfPane.findLeftmostSibling());
+
+      requests[0].response.resolve({ file: oldPath, line: 2, column: 1 });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(workspace.getActiveTextEditor()).toBe(editor);
+      expect(workspace.getTextEditors().map((item) => item.getPath())).not.toContain(oldPath);
+    } finally {
+      for (const request of requests) request.response.resolve(null);
+      provider.dispose();
+    }
+  });
+
   it("discards inverse SyncTeX when another window takes focus during the provider request", async () => {
     const workspace = lumine.workspace;
     const primary = workspace.getMainWindow();
@@ -269,6 +309,67 @@ describe("Native PDF view", () => {
       provider.dispose();
       await workspace.discardEditorWindows();
     }
+  });
+
+  it("aborts inverse SyncTeX when the invoking PDF pane changes its active item", async () => {
+    await open();
+    const workspace = lumine.workspace;
+    const pdfPane = workspace.paneForItem(viewer);
+    const sibling = pdfPane.splitLeft();
+    const otherPath = path.join(directory, "other.txt");
+    fs.writeFileSync(otherPath, "separate tab");
+    const other = await workspace.open(otherPath, { pane: pdfPane });
+    pdfPane.activateItem(viewer);
+    sibling.activate();
+    const response = Promise.withResolvers();
+    let capturedSignal;
+    const provider = lumine.packages.serviceHub.provide("latex.synctex", "1.0.0", {
+      syncToSource(_file, _page, _x, _y, { signal }) {
+        capturedSignal = signal;
+        return response.promise;
+      },
+    });
+    try {
+      const search = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
+      expect(capturedSignal.aborted).toBeFalse();
+      pdfPane.activateItem(other);
+      expect(capturedSignal.aborted).toBeTrue();
+      expect(await search).toEqual([undefined]);
+      expect(pdfPane.getContainer().getActivePane()).toBe(sibling);
+    } finally {
+      response.resolve(null);
+      provider.dispose();
+      other.destroy();
+    }
+  });
+
+  it("keeps the previous page when forward SyncTeX is cancelled during page geometry", async () => {
+    await open({ pages: 3 });
+    const ensurePageGeometry = viewer.ensurePageGeometry.bind(viewer);
+    const geometryStarted = Promise.withResolvers();
+    const geometryReady = Promise.withResolvers();
+    spyOn(viewer, "ensurePageGeometry").and.callFake(async (page) => {
+      if (page === 2) {
+        geometryStarted.resolve();
+        await geometryReady.promise;
+      }
+      return ensurePageGeometry(page);
+    });
+    const scroll = spyOn(viewer.pdfViewer, "scrollPageIntoView").and.callThrough();
+    const controller = new AbortController();
+    const navigation = viewer.scrollToPosition(2, 20, 700, { signal: controller.signal });
+    try {
+      await geometryStarted.promise;
+      controller.abort();
+    } finally {
+      geometryReady.resolve();
+    }
+    expect(await navigation).toBeFalse();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(viewer.getCurrentPage()).toBe(1);
+
+    expect(await viewer.scrollToPosition(2, 20, 700)).toBeTrue();
+    expect(scroll.calls.mostRecent().args[0].pageNumber).toBe(2);
   });
 
   it("keeps the previous PDF visible when a reload cannot parse the replacement", async () => {
