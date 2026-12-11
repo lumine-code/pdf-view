@@ -83,6 +83,60 @@ describe("PDF search adapter with the shared find panel", () => {
     expect(viewer.element.querySelector("input[type=search]")).toBeNull();
   });
 
+  for (const [description, move] of [
+    ["a later page jump", () => viewer.goToPage(4)],
+    [
+      "leaving and returning to the same page",
+      async () => {
+        await viewer.goToPage(4);
+        await viewer.goToPage(3);
+      },
+    ],
+    ["manual scrolling on the selected page", () => (viewer.viewport.scrollTop += 200)],
+    ["no intervening movement", null],
+  ]) {
+    it(`renders a late search highlight after ${description}`, async () => {
+      viewer.setScale(1);
+      const firstPage = viewer.pdfViewer.getPageView(0);
+      await conditionPromise(() => firstPage.textLayer, "PDF.js started the first text layer");
+      const builder = Object.getPrototypeOf(firstPage.textLayer);
+      const render = builder.render;
+      const rendering = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      spyOn(builder, "render").and.callFake(async function (options) {
+        if (this.pdfPage.pageNumber === 3) {
+          rendering.resolve();
+          await release.promise;
+        }
+        return render.call(this, options);
+      });
+
+      const adapter = viewer.getSearchAdapter();
+      try {
+        await adapter.search({ findPattern: "integration page 3" });
+        expect(await adapter.selectNext({ mode: "center" })).toEqual({
+          found: true,
+          wrapped: null,
+        });
+        await rendering.promise;
+        expect(viewer.getCurrentPage()).toBe(3);
+        if (move) await move();
+        const top = viewer.viewport.scrollTop;
+        release.resolve();
+        const page = viewer.pdfViewer.getPageView(2).div;
+        await conditionPromise(
+          () => page.querySelector(".textLayer .highlight.selected"),
+          "the selected search result is highlighted after its real text layer renders",
+        );
+        expect(adapter.getCurrentResultIndex()).toBe(0);
+        if (move) expect(viewer.viewport.scrollTop).toBe(top);
+        else expect(viewer.viewport.scrollTop).toBeLessThan(top);
+      } finally {
+        release.resolve();
+      }
+    });
+  }
+
   it("refreshes results after document reload and clears highlights on item changes", async () => {
     const panel = searchMain.getFindView();
     const adapter = viewer.getSearchAdapter();

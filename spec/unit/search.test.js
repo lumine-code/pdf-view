@@ -9,6 +9,8 @@ function makeView(pages, options = {}) {
   const reads = [];
   const view = {
     destroyed: false,
+    destinationRevision: 0,
+    viewport: { scrollLeft: 0, scrollTop: 0 },
     eventBus: {
       on: (event, callback) => bus.on(event, callback),
       off: (event, callback) => bus.off(event, callback),
@@ -16,6 +18,7 @@ function makeView(pages, options = {}) {
     },
     pdfViewer: { currentPageNumber: options.page || 1 },
     goToPage(page) {
+      this.destinationRevision++;
       this.pdfViewer.currentPageNumber = page;
     },
     getSelectedText: () => "selection",
