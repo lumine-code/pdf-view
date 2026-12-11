@@ -1,0 +1,118 @@
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createPdf } = require("./helpers/pdf-fixture");
+
+describe("PDF text selection", () => {
+  let main, directory, observations;
+
+  beforeEach(async () => {
+    jasmine.useRealClock();
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-selection-"));
+    observations = [];
+    main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
+    jasmine.attachToDOM(lumine.workspace.getElement());
+  });
+
+  afterEach(async () => {
+    document.getSelection().removeAllRanges();
+    await lumine.packages.deactivatePackage("pdf-view");
+    await Promise.all(observations.map((observation) => observation.closed));
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  async function open(name) {
+    const file = path.join(directory, name);
+    fs.writeFileSync(file, createPdf());
+    const viewer = main.createViewer(file);
+    observations.push(viewer.fileObservation);
+    viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+    await lumine.workspace.open(viewer);
+    await viewer.whenReady();
+    await conditionPromise(
+      () => viewer.pagesElement.querySelector(".textLayer .endOfContent"),
+      "rendered PDF text layer",
+      15000,
+    );
+    return { viewer, layer: viewer.pagesElement.querySelector(".textLayer") };
+  }
+
+  it("leaves visible and hidden text layers untouched by unrelated selections and clicks", async () => {
+    const hidden = await open("first.pdf");
+    const visible = await open("second.pdf");
+    expect(hidden.layer.isConnected).toBeTrue();
+    expect(hidden.viewer.hasLayout()).toBeFalse();
+    expect(visible.viewer.hasLayout()).toBeTrue();
+    const outside = document.createElement("div");
+    outside.textContent = "Other content";
+    jasmine.attachToDOM(outside);
+    const observer = new MutationObserver(() => {});
+    for (const { layer } of [hidden, visible])
+      observer.observe(layer, { childList: true, attributes: true, subtree: true });
+    try {
+      document.getSelection().selectAllChildren(outside);
+      document.dispatchEvent(new Event("selectionchange"));
+      expect(observer.takeRecords().length).toBe(0);
+      document.getSelection().removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      expect(observer.takeRecords().length).toBe(0);
+      outside.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      expect(observer.takeRecords().length).toBe(0);
+    } finally {
+      observer.disconnect();
+      outside.remove();
+    }
+  });
+
+  it("only updates a selected layer when its selection state changes", async () => {
+    const { layer } = await open("active.pdf");
+    const text = layer.querySelector("span");
+    const selection = document.getSelection();
+    selection.selectAllChildren(text);
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(layer.classList.contains("selecting")).toBeTrue();
+    const observer = new MutationObserver(() => {});
+    observer.observe(layer, { attributes: true, childList: true, subtree: true });
+    try {
+      selection.setBaseAndExtent(text.firstChild, 0, text.firstChild, 3);
+      document.dispatchEvent(new Event("selectionchange"));
+      expect(observer.takeRecords().length).toBe(0);
+      document.body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      expect(layer.classList.contains("selecting")).toBeFalse();
+      expect(observer.takeRecords().map((record) => record.attributeName)).toEqual(["class"]);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("restores a displaced end marker when a PDF selection ends outside the page", async () => {
+    const { viewer, layer } = await open("document.pdf");
+    const end = layer.querySelector(".endOfContent");
+    document.getSelection().selectAllChildren(layer.querySelector("span"));
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(layer.classList.contains("selecting")).toBeTrue();
+    // PDF.js can move and size this marker during a drag on older Chromium builds.
+    layer.prepend(end);
+    end.style.width = "50px";
+    end.style.height = "30px";
+    document.body.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    expect(layer.lastChild).toBe(end);
+    expect(end.style.width).toBe("");
+    expect(end.style.height).toBe("");
+    expect(layer.classList.contains("selecting")).toBeFalse();
+    expect(viewer.getSelectedText()).toContain("PDF integration page 1");
+  });
+
+  it("keeps handling selections in the remaining PDF after the first viewer closes", async () => {
+    const first = await open("first.pdf");
+    const { layer } = await open("second.pdf");
+    await lumine.workspace.paneForItem(first.viewer).destroyItem(first.viewer);
+    await first.viewer.destroy();
+    document.getSelection().selectAllChildren(layer.querySelector("span"));
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(layer.classList.contains("selecting")).toBeTrue();
+    document.getSelection().removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(layer.classList.contains("selecting")).toBeFalse();
+  });
+});

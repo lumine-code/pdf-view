@@ -1,6 +1,8 @@
 PDF.js 6.5.438
 Source: https://github.com/mozilla/pdf.js/tree/v6.5.438
 Component: node_modules/pdfjs-dist
+Viewer module: web/pdf_viewer.mjs, Copyright 2024 Mozilla Foundation
+Lumine adapts text selection cleanup and listener lifetime in memory when the viewer loads.
 
 
                                  Apache License
