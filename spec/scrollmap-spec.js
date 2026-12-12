@@ -87,7 +87,14 @@ describe("PDF overview through scrollmap.widget", () => {
         height,
         width: 600,
       });
-      return { div, viewport: { height, convertToViewportPoint: (x, y) => [x, height - y] } };
+      return {
+        div,
+        viewport: {
+          height,
+          transform: [1, 0, 0, -1, 0, height],
+          convertToViewportPoint: (x, y) => [x, height - y],
+        },
+      };
     });
     const pdfDocument = { numPages: 3, getPage: jasmine.createSpy("getPage") };
     viewer = {
@@ -180,19 +187,82 @@ describe("PDF overview through scrollmap.widget", () => {
     expect(viewer.pdfDocument.getPage).not.toHaveBeenCalled();
   });
 
-  it("keeps markers unchanged while scrolling without rescanning or measuring pages again", async () => {
+  it("keeps markers unchanged while scrolling and drawing pages with the same geometry", async () => {
     const widget = await create();
     const previousItems = widget.items;
     const setItems = spyOn(widget, "setItems").and.callThrough();
     viewer.pdfViewer.getPageView.calls.reset();
     viewer.viewport.scrollTop = 400;
     for (let index = 0; index < 10; index++) events.emit("view", { location: {} });
+    // Lazy page loading replaces a placeholder viewport even for identical sheets.
+    for (const [index, page] of pageViews.entries()) {
+      page.viewport = { ...page.viewport, transform: [...page.viewport.transform] };
+      viewer.eventBus.emit("pagerendered", { pageNumber: index + 1, source: page });
+    }
     await lumine.views.getNextUpdatePromise();
     expect(setItems).not.toHaveBeenCalled();
     expect(widget.items).toBe(previousItems);
     expect(widget.items.some((item) => item.end !== undefined)).toBe(false);
     expect(navigation.observeHeaders).toHaveBeenCalledTimes(1);
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
+  });
+
+  it("updates lazy bookmark coordinates even when the document height stays the same", async () => {
+    lumine.config.set(MAX_DEPTH_CONFIG, 2);
+    const widget = await create();
+    const heading = () => widget.items.find((item) => item.cls === "marker-pdf-h2").prc;
+    expect(heading()).toBe(40);
+    const page = pageViews[1];
+    page.viewport = {
+      height: 1000,
+      transform: [1, 0, 0, -1, 0, 1100],
+      convertToViewportPoint: (x, y) => [x, 1100 - y],
+    };
+    viewer.eventBus.emit("pagerendered", { pageNumber: 2, source: page });
+    await lumine.views.getNextUpdatePromise();
+    expect(heading()).toBe(45);
+
+    metrics.total = 2500;
+    viewer.eventBus.emit("pagerendered", { pageNumber: 3, source: pageViews[2] });
+    await lumine.views.getNextUpdatePromise();
+    expect(heading()).toBe(36);
+    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(20);
+  });
+
+  it("reprojects an equally sized sheet after rotation or a single-page swap", async () => {
+    viewer.pagesElement = viewer.viewport;
+    viewer.viewport.replaceChildren(pageViews[0].div);
+    const widget = await create();
+    const setItems = spyOn(widget, "setItems").and.callThrough();
+    viewer.pdfViewer.pagesRotation = 180;
+    viewer.eventBus.emit("rotationchanging");
+    await lumine.views.getNextUpdatePromise();
+    expect(setItems).toHaveBeenCalledTimes(1);
+    expect(widget.items.map((item) => item.cls)).toEqual(["marker-pdf-h1"]);
+
+    viewer.viewport.replaceChildren(pageViews[1].div);
+    events.emit("view", { location: { pageNumber: 2 } });
+    await lumine.views.getNextUpdatePromise();
+    expect(widget.items.map((item) => item.cls)).toEqual(["marker-pdf-search"]);
+  });
+
+  it("holds pending search and geometry changes until the final zoom view", async () => {
+    const widget = await create();
+    const setItems = spyOn(widget, "setItems").and.callThrough();
+    viewer.pdfViewer.getPageView.calls.reset();
+    viewer.zoomAnimation = { active: true };
+    viewer.searchAdapter.counts = [0, 0, 1];
+    searchEvents.emit("update");
+    viewer.eventBus.emit("scalechanging");
+    await lumine.views.getNextUpdatePromise();
+    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
+    expect(setItems).not.toHaveBeenCalled();
+
+    viewer.zoomAnimation.active = false;
+    events.emit("view", { location: {} });
+    await lumine.views.getNextUpdatePromise();
+    expect(setItems).toHaveBeenCalledTimes(1);
+    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(75);
   });
 
   it("keeps vertical markers during width changes and waits for the committed fit", async () => {
@@ -205,12 +275,12 @@ describe("PDF overview through scrollmap.widget", () => {
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
     expect(setItems).not.toHaveBeenCalled();
 
-    viewer.resizePreview = { active: true };
+    viewer.previewScale = 1.15;
     metrics.total = 2300;
     events.emit("view", { location: {} });
     await lumine.views.getNextUpdatePromise();
     expect(setItems).not.toHaveBeenCalled();
-    viewer.resizePreview.active = false;
+    viewer.previewScale = null;
     viewer.pdfViewer.currentScale = 1.15;
     viewer.eventBus.emit("scalechanging");
     await lumine.views.getNextUpdatePromise();
