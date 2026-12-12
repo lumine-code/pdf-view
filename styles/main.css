@@ -21,6 +21,20 @@
   overflow-x: hidden;
 }
 
+/* Expose the column's size to the scrollport's direct-child observer. */
+.pdf-view .pdf-view-page-clip {
+  display: flow-root;
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Preserve the native scroll range while the paper follows the reading line.
+   The absolutely positioned outlines must be clipped along with the pages. */
+.pdf-view .is-previewing-scroll > .pdf-view-page-clip {
+  position: relative;
+  overflow: clip;
+}
+
 .pdf-view > .lumine-scrollbar-overlay {
   /* The viewport fills the pane, so the rail can follow its edge before the next measurement. */
   right: 0;

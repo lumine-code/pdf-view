@@ -422,6 +422,7 @@ describe("PDF adaptive width zoom", () => {
       viewer.viewport.scrollTop =
         second.offsetTop + second.offsetHeight / 2 - viewer.viewport.clientHeight / 2;
       await waitForPreset(viewer, preset, 2);
+      expect(viewer.pageLayout.pageAtFocusLine()).toBe(2);
     });
   }
 
@@ -464,13 +465,20 @@ describe("PDF adaptive width zoom", () => {
     return viewer;
   }
 
-  it("tracks the reading page during a burst and fits only the sheet where it stops", async () => {
+  function expectVisibleWidth(viewer, number, width = viewer.viewport.clientWidth) {
+    const sheet = viewer.pdfViewer.getPageView(number - 1).div.getBoundingClientRect();
+    expect(Math.abs(sheet.width - width)).toBeLessThan(2);
+    expect(Math.abs(centerX(sheet) - viewportCenterX(viewer.viewport))).toBeLessThan(1);
+  }
+
+  it("fits each reading page during a burst and commits only the sheet where it stops", async () => {
     const viewer = await mixedSheets();
     const { viewport, pdfViewer } = viewer;
     const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
     const initial = pdfViewer.currentScale;
     for (let number = 2; number <= 6; number++) {
-      viewport.scrollTop = pdfViewer.getPageView(number - 1).div.offsetTop + 190;
+      const page = pdfViewer.getPageView(number - 1);
+      viewport.scrollTop = page.div.offsetTop + 190;
       viewport.dispatchEvent(new Event("scroll"));
       // Geometry hints can arrive while newly visible pages are still loading.
       viewer.adaptiveZoom.schedule();
@@ -478,6 +486,20 @@ describe("PDF adaptive width zoom", () => {
       expect(viewer.getCurrentPage()).toBe(number);
       expect(pdfViewer.currentScale).toBe(initial);
       expect(refresh).not.toHaveBeenCalled();
+      expectVisibleWidth(viewer, number);
+      if (number % 2 === 0) {
+        expect(viewer.previewScale).toBeCloseTo(620 / 1280, 6);
+      } else {
+        expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+      }
+      const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+      const shown = pdfPoint(viewer, viewportCenterX(viewport), line, number - 1)[1];
+      const y = viewport.scrollTop + viewport.clientHeight / 2 - page.div.offsetTop;
+      const source = page.viewport.convertToPdfPoint(
+        0,
+        (y * page.viewport.height) / page.div.offsetHeight,
+      )[1];
+      expect(Math.abs(shown - source)).toBeLessThan(2);
     }
     const y = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
     const readingY = () => pdfPoint(viewer, viewportCenterX(viewport), y, 5)[1];
@@ -486,8 +508,148 @@ describe("PDF adaptive width zoom", () => {
     viewer.handleWheel(new WheelEvent("wheel", { deltaY: 10 }));
     await waitForWidth(viewer, 6);
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
     expect(Math.abs(readingY() - point)).toBeLessThan(2);
   });
+
+  for (const [mode, width] of [
+    ["auto-width", 480],
+    ["page-width", 620],
+  ]) {
+    it(`enlarges a narrow sheet during ${mode} scrolling and restores the original width on reversal`, async () => {
+      const viewer = await open(620, 350, {
+        pageSizes: [
+          [960, 792],
+          [360, 900],
+          [960, 792],
+        ],
+      });
+      await viewer.ensurePageGeometry(2);
+      await viewer.setScale(mode);
+      await viewer.goToPage(1);
+      await twoFrames();
+      const { viewport, pdfViewer } = viewer;
+      const initial = pdfViewer.currentScale;
+      const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+      viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop + 90;
+      viewport.dispatchEvent(new Event("scroll"));
+      await window.flushMicrotasks();
+      expectVisibleWidth(viewer, 2, width);
+      expect(viewer.previewScale).toBeCloseTo(width / 480, 6);
+      expect(pdfViewer.currentScale).toBe(initial);
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
+      await window.flushMicrotasks();
+      expectVisibleWidth(viewer, 1);
+      expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+      await window.timeoutPromise(150);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(viewer.getCurrentPage()).toBe(1);
+    });
+  }
+
+  it("applies the live fit on the Alt-wheel frame before the native scroll event", async () => {
+    const viewer = await mixedSheets();
+    setMotion(viewer);
+    const { viewport, pdfViewer, scrollAnimation } = viewer;
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const clock = useAnimationClock(viewer, scrollAnimation);
+    try {
+      const target = pdfViewer.getPageView(1).div.offsetTop + 190;
+      const event = new WheelEvent("wheel", {
+        altKey: true,
+        cancelable: true,
+        deltaY:
+          (target - viewport.scrollTop) / lumine.config.get("editor.altWheelScrollMultiplier"),
+      });
+      const finished = viewer.handleWheel(event);
+      expect(event.defaultPrevented).toBeTrue();
+      clock.frame(60);
+      expect(scrollAnimation.active).toBeTrue();
+      expectVisibleWidth(viewer, 2);
+      expect(refresh).not.toHaveBeenCalled();
+      clock.frame(120);
+      await finished;
+      expect(viewport.scrollTop).toBe(target);
+      expectVisibleWidth(viewer, 2);
+      expect(refresh).not.toHaveBeenCalled();
+      await waitForWidth(viewer, 2);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("uses newly loaded sheet dimensions before an ongoing scroll settles", async () => {
+    const pageSizes = Array.from({ length: 16 }, () => [612, 792]);
+    pageSizes[7] = [960, 792];
+    const viewer = await open(620, 350, { pageSizes });
+    setMotion(viewer);
+    await twoFrames();
+    const { viewport, pdfViewer, scrollAnimation } = viewer;
+    const sheet = pdfViewer.getPageView(7);
+    expect(sheet.pdfPage).toBeFalsy();
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const clock = useAnimationClock(viewer, scrollAnimation);
+    try {
+      // Hold the gesture on the placeholder while PDF.js fetches its geometry.
+      const target = sheet.div.offsetTop + 190;
+      const finished = viewer.scrollBy({ top: target - viewport.scrollTop });
+      clock.frame(110);
+      await waitForCanvas(sheet);
+      expect(scrollAnimation.active).toBeTrue();
+      expectVisibleWidth(viewer, 8);
+      expect(refresh).not.toHaveBeenCalled();
+      clock.frame(120);
+      await finished;
+      await waitForWidth(viewer, 8);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  for (const [width, shown] of [
+    [960, 620],
+    [360, 480],
+  ]) {
+    it(`keeps the reading point at the end of the document when fitting a ${width} pt sheet`, async () => {
+      const viewer = await open(620, 350, {
+        pageSizes: [
+          [612, 792],
+          [width, 792],
+        ],
+      });
+      await viewer.ensurePageGeometry(2);
+      await twoFrames();
+      const { viewport, pdfViewer } = viewer;
+      const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+      const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+      const readingY = () => pdfPoint(viewer, viewportCenterX(viewport), line, 1)[1];
+      viewport.style.paddingBottom = "10px";
+      // Another input at the lower limit must not scroll past the transformed page.
+      for (let i = 0; i < 4; i++) {
+        viewport.scrollTop = viewport.scrollHeight;
+        viewport.dispatchEvent(new Event("scroll"));
+        await window.flushMicrotasks();
+        expectVisibleWidth(viewer, 2, shown);
+        const sheet = pdfViewer.getPageView(1).div.getBoundingClientRect();
+        expect(sheet.top).toBeLessThan(line);
+        expect(sheet.bottom).toBeGreaterThan(line);
+      }
+      const point = readingY();
+      // Simulate the native scroll range shrinking while the preview is live.
+      const top = viewport.scrollTop;
+      viewport.style.removeProperty("padding-bottom");
+      expect(viewport.scrollTop).toBeLessThan(top);
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(Math.abs(readingY() - point)).toBeLessThan(2);
+      expect(refresh).not.toHaveBeenCalled();
+      await waitForWidth(viewer, 2);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(Math.abs(readingY() - point)).toBeLessThan(2);
+    });
+  }
 
   it("lets a scrolling gesture reach its target before fitting a wider sheet", async () => {
     const viewer = await mixedSheets();
@@ -508,15 +670,45 @@ describe("PDF adaptive width zoom", () => {
     viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop;
     viewport.dispatchEvent(new Event("scroll"));
     expect(viewer.getCurrentPage()).toBe(2);
+    expectVisibleWidth(viewer, 2);
     await viewer.goToPage(4);
+    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
     expect(pdfViewer.currentScale).toBeCloseTo(620 / 1280, 6);
     viewport.scrollTop = pdfViewer.getPageView(4).div.offsetTop;
     viewport.dispatchEvent(new Event("scroll"));
+    expectVisibleWidth(viewer, 5);
     viewer.setScale(1.25);
+    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
     const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
     await window.timeoutPromise(150);
     expect(refresh).not.toHaveBeenCalled();
     expect(pdfViewer.currentScale).toBe(1.25);
+  });
+
+  it("starts wheel zoom at the scale visible under the pointer during a scroll fit", async () => {
+    const viewer = await mixedSheets();
+    setMotion(viewer);
+    const { viewport, pdfViewer } = viewer;
+    viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop + 190;
+    viewport.dispatchEvent(new Event("scroll"));
+    expectVisibleWidth(viewer, 2);
+    const x = viewport.getBoundingClientRect().left + 220;
+    const y = viewport.getBoundingClientRect().top + 140;
+    const before = pdfPoint(viewer, x, y, 1);
+    const target = viewer.previewScale * Math.exp(0.2);
+    await viewer.handleWheel(
+      new WheelEvent("wheel", {
+        ctrlKey: true,
+        deltaY: -100,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+    expect(viewer.zoomMode).toBeNull();
+    expect(pdfViewer.currentScale).toBeCloseTo(target, 6);
+    const after = pdfPoint(viewer, x, y, 1);
+    for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(2);
   });
 
   it("keeps the PDF point under the reading line when scrolling across a short sheet", async () => {
@@ -693,8 +885,7 @@ describe("PDF adaptive width zoom", () => {
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
-  function useZoomClock(viewer) {
-    const animation = viewer.zoomAnimation;
+  function useAnimationClock(viewer, animation = viewer.zoomAnimation) {
     const nativeWindow = animation.window;
     expect(nativeWindow).toBe(viewer.element.ownerDocument.defaultView);
     let time = 0;
@@ -758,7 +949,7 @@ describe("PDF adaptive width zoom", () => {
     const updates = spyOn(page, "update").and.callThrough();
     const distantUpdates = spyOn(pdfViewer.getPageView(119), "update").and.callThrough();
     const draw = spyOn(page, "draw").and.callThrough();
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.executeCommand("zoom-in");
       expect(viewer.zoomAnimation.active).toBe(true);
@@ -857,7 +1048,7 @@ describe("PDF adaptive width zoom", () => {
     const x = rect.left + 400;
     const y = rect.top + 280;
     const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.zoomBy(1.25, [rect.left + 130, rect.top + 120]);
       clock.frame(45);
@@ -896,7 +1087,7 @@ describe("PDF adaptive width zoom", () => {
     const y = rect.top + 230;
     const before = pdfPoint(viewer, x, y);
     const width = page.div.getBoundingClientRect().width;
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.zoomBy(1.5, [x, y]);
       clock.frame(45);
@@ -927,7 +1118,7 @@ describe("PDF adaptive width zoom", () => {
       return [bounds.left + 210, bounds.top + 180];
     };
     const before = pdfPoint(viewer, ...origin());
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.zoomBy(1.5, origin());
       clock.frame(45);
@@ -954,7 +1145,7 @@ describe("PDF adaptive width zoom", () => {
     const anchors = () =>
       Array.from(viewer.pageFrames.children, (frame) => frame.style.positionAnchor);
     const original = anchors();
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.setScale(0.1, { smooth: true });
       clock.frame(120);
@@ -1040,7 +1231,7 @@ describe("PDF adaptive width zoom", () => {
       expect(Math.abs(pdfY - before[1])).toBeLessThan(2);
     };
 
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.handleWheel(
         new WheelEvent("wheel", {
@@ -1158,7 +1349,7 @@ describe("PDF adaptive width zoom", () => {
     const page = viewer.pdfViewer.getPageView(0);
     await waitForCanvas(page);
     const width = page.div.getBoundingClientRect().width;
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     const scales = [];
     try {
       const finished = viewer.setScale(0.55, { smooth: true });
@@ -1196,7 +1387,7 @@ describe("PDF adaptive width zoom", () => {
     });
     const page = viewer.pdfViewer.getPageView(0);
     await waitForCanvas(page);
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const fitting = viewer.setScale("page-fit", { smooth: true });
       const target = viewer.zoomAnimation.targetScale;
@@ -1232,7 +1423,7 @@ describe("PDF adaptive width zoom", () => {
     const viewer = await open(650, 500);
     setMotion(viewer);
     viewer.setScale(2);
-    const clock = useZoomClock(viewer);
+    const clock = useAnimationClock(viewer);
     try {
       const fitting = viewer.executeCommand("fit-to-view");
       clock.frame(30);
