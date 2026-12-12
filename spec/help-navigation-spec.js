@@ -193,7 +193,7 @@ describe("PDF help navigation integration", () => {
       const opensBefore = service.open.calls.count();
       const workspaceBefore = workspaceOpen.calls.count();
       expect(list.getAvailableActions().map(({ command }) => command)).not.toContain(
-        "launcher:open-new-window",
+        "launcher:open-in-new-window",
       );
 
       expect((await list.confirmSelection()).status).toBe("success");
@@ -230,7 +230,7 @@ describe("PDF help navigation integration", () => {
       await list.selectItemById("text-editor");
       const opensBefore = service.open.calls.count();
       expect(list.getAvailableActions().map(({ command }) => command)).toContain(
-        "launcher:open-new-window",
+        "launcher:open-in-new-window",
       );
       expect((await list.confirmSelection()).status).toBe("success");
       expect(service.open.calls.count()).toBe(opensBefore);
