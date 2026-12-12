@@ -2,15 +2,15 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const ScrollAnimation = require("../../lib/scroll-animation");
 
-function fixture() {
-  let now = 1000;
+function fixture(initialTime = 1000) {
+  let now = initialTime;
   let nextFrame = 0;
   const frames = new Map();
   const ownerWindow = {
     performance: { now: () => now },
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame(callback) {
-      const id = ++nextFrame;
+      const id = nextFrame++;
       frames.set(id, callback);
       return id;
     },
@@ -50,6 +50,9 @@ function fixture() {
     },
     get pendingFrames() {
       return frames.size;
+    },
+    get pendingCallback() {
+      return frames.values().next().value;
     },
   };
 }
@@ -118,6 +121,39 @@ test("cancellation resolves the current completion and removes its owning-window
   assert.equal(clock.pendingFrames, 0);
   assert.equal(clock.animation.frame, null);
   assert.equal(clock.animation.active, false);
+});
+
+test("retargeting in another window preserves distance and rejects the old frame", async () => {
+  const first = fixture();
+  const next = fixture(10);
+  const { animation, viewport } = first;
+  const completion = animation.by({ top: 100 });
+  const stale = first.pendingCallback;
+  viewport.ownerDocument = next.viewport.ownerDocument;
+  assert.equal(animation.by({ left: 80, top: 10 }), completion);
+  assert.equal(first.pendingFrames, 0);
+  assert.equal(next.pendingFrames, 1);
+  stale(1120);
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [150, 200]);
+  next.frame(130);
+  await completion;
+  assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [230, 310]);
+  assert.equal(next.pendingFrames, 0);
+});
+
+test("a cancelled frame cannot complete a later gesture on the same window", async () => {
+  const clock = fixture();
+  const first = clock.animation.by({ left: 100 });
+  const stale = clock.pendingCallback;
+  clock.animation.cancel();
+  await first;
+  const second = clock.animation.by({ top: 50 });
+  stale(2000);
+  assert.equal(clock.animation.active, true);
+  assert.equal(clock.viewport.scrollTop, 200);
+  clock.frame(1120);
+  await second;
+  assert.equal(clock.viewport.scrollTop, 250);
 });
 
 for (const invalidation of ["destroyed", "no-layout"]) {

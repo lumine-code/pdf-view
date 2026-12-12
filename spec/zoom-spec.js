@@ -631,10 +631,11 @@ describe("PDF adaptive width zoom", () => {
   function useZoomClock(viewer) {
     const animation = viewer.zoomAnimation;
     const nativeWindow = animation.window;
+    expect(nativeWindow).toBe(viewer.element.ownerDocument.defaultView);
     let time = 0;
     let nextFrame = 0;
     const frames = new Map();
-    animation.window = {
+    const animationWindow = {
       performance: { now: () => time },
       matchMedia: nativeWindow.matchMedia.bind(nativeWindow),
       requestAnimationFrame(callback) {
@@ -644,6 +645,7 @@ describe("PDF adaptive width zoom", () => {
       },
       cancelAnimationFrame: (id) => frames.delete(id),
     };
+    Object.defineProperty(animation, "window", { configurable: true, value: animationWindow });
     return {
       frame(timestamp) {
         time = timestamp;
@@ -657,7 +659,7 @@ describe("PDF adaptive width zoom", () => {
       },
       restore() {
         animation.cancel({ redraw: false });
-        animation.window = nativeWindow;
+        delete animation.window;
       },
     };
   }

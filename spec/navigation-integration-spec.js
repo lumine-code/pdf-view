@@ -173,7 +173,8 @@ describe("PDF navigation-panel service integration", () => {
     try {
       viewer.goToPage(50);
       await conditionPromise(
-        () => animate.calls.count() > 0 && tree.scrollAnimationID === null,
+        () =>
+          animate.calls.count() > 0 && !tree.scrollFrame.pending && tree.scrollTargetTop === null,
         "smooth outline tracking",
         5000,
       );
@@ -278,13 +279,15 @@ describe("PDF navigation-panel service integration", () => {
       expect(snapshots.some((options) => options.loading === true)).toBe(false);
       expect(snapshots.at(-1).loading).toBe(false);
       expect(animate).not.toHaveBeenCalled();
-      expect(tree.scrollAnimationID).toBeNull();
+      expect(tree.scrollFrame.pending).toBeFalse();
+      expect(tree.scrollTargetTop).toBeNull();
       expect(tree.refs.navigationScroller.scrollTop).toBeGreaterThan(0);
       expect(document.activeElement).toBe(viewer.viewport);
 
       viewer.goToPage(10);
       await conditionPromise(
-        () => animate.calls.count() > 0 && tree.scrollAnimationID === null,
+        () =>
+          animate.calls.count() > 0 && !tree.scrollFrame.pending && tree.scrollTargetTop === null,
         "smooth tracking after the initial PDF reveal",
         10000,
       );

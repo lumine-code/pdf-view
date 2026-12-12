@@ -4,7 +4,8 @@ const ZoomAnimation = require("../../lib/zoom-animation");
 
 function fixture(initialTime = 1000) {
   let now = initialTime;
-  let nextFrame = 1;
+  let nextFrame = 0;
+  let viewChanged;
   const frames = new Map();
   const applied = [];
   let refreshes = 0;
@@ -27,6 +28,14 @@ function fixture(initialTime = 1000) {
       refresh: () => refreshes++,
     },
     layoutChanged() {},
+    onDidChangeView(callback) {
+      viewChanged = callback;
+      return {
+        dispose: () => {
+          viewChanged = null;
+        },
+      };
+    },
     showError: (error) => assert.fail(error),
   };
   const animation = new ZoomAnimation(view);
@@ -52,6 +61,16 @@ function fixture(initialTime = 1000) {
     },
     get pendingFrames() {
       return frames.size;
+    },
+    get pendingCallback() {
+      return frames.values().next().value;
+    },
+    get observing() {
+      return Boolean(viewChanged);
+    },
+    moveTo(other) {
+      view.element.ownerDocument = other.view.element.ownerDocument;
+      viewChanged?.();
     },
     get refreshes() {
       return refreshes;
@@ -143,4 +162,70 @@ test("a frame timestamp preceding the input cannot reverse a zoom", async () => 
   assert.ok(clock.view.pdfViewer.currentScale < 1.1);
   clock.frame(1150);
   assert.equal(await completion, 1.1);
+});
+
+test("zoom resumes on a new window clock even when the previous window stops painting", async () => {
+  const first = fixture();
+  const next = fixture(5);
+  let finished = 0;
+  const completion = first.animation.to(2, { onComplete: () => finished++ });
+  first.frame(1040);
+  const drawn = first.view.pdfViewer.currentScale;
+  const stale = first.pendingCallback;
+  first.moveTo(next);
+  assert.equal(first.pendingFrames, 0);
+  assert.equal(next.pendingFrames, 1);
+  stale(1200);
+  assert.equal(first.applied.length, 1);
+  next.frame(5);
+  assert.equal(first.view.pdfViewer.currentScale, drawn);
+  next.frame(115);
+  assert.equal(await completion, 2);
+  assert.equal(finished, 1);
+  assert.equal(first.refreshes, 1);
+  assert.equal(first.observing, false);
+  assert.equal(next.pendingFrames, 0);
+});
+
+test("a reduced-motion retarget settles once and a stale callback cannot redraw it", async () => {
+  const clock = fixture();
+  const completion = clock.animation.to(2);
+  const stale = clock.pendingCallback;
+  clock.animation.window.matchMedia = () => ({ matches: true });
+  assert.equal(clock.animation.to(3), completion);
+  assert.equal(await completion, 3);
+  assert.equal(clock.pendingFrames, 0);
+  stale(1150);
+  assert.equal(clock.applied.length, 1);
+  assert.equal(clock.refreshes, 1);
+  assert.equal(clock.observing, false);
+});
+
+test("a lost document releases the pending zoom without painting", async () => {
+  const clock = fixture();
+  const completion = clock.animation.to(2);
+  clock.view.pdfDocument = null;
+  clock.frame(1050);
+  assert.equal(await completion, undefined);
+  assert.equal(clock.applied.length, 0);
+  assert.equal(clock.refreshes, 0);
+  assert.equal(clock.observing, false);
+});
+
+test("a failed request on the destination window settles the original zoom", async () => {
+  const first = fixture();
+  const next = fixture();
+  const failure = new Error("Cannot schedule frame");
+  const errors = [];
+  first.view.showError = (error) => errors.push(error);
+  next.animation.window.requestAnimationFrame = () => {
+    throw failure;
+  };
+  const completion = first.animation.to(2);
+  first.moveTo(next);
+  assert.equal(await completion, undefined);
+  assert.deepEqual(errors, [failure]);
+  assert.equal(first.pendingFrames, 0);
+  assert.equal(first.observing, false);
+  assert.equal(first.animation.active, false);
 });

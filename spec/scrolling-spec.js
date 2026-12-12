@@ -52,7 +52,7 @@ describe("PDF scrolling", () => {
   function useScrollClock() {
     const animation = viewer.scrollAnimation;
     const ownerWindow = viewer.viewport.ownerDocument.defaultView;
-    const descriptor = Object.getOwnPropertyDescriptor(animation, "window");
+    expect(animation.window).toBe(ownerWindow);
     let time = 0;
     let nextFrame = 0;
     const callbacks = new Map();
@@ -66,16 +66,8 @@ describe("PDF scrolling", () => {
       },
       cancelAnimationFrame: (id) => callbacks.delete(id),
     };
-    // by() reacquires the viewport's owning window on every input. Keep that
-    // ownership assertion while controlling only this animation's frame clock;
-    // PDF.js and the editor continue using their untouched native windows.
-    Object.defineProperty(animation, "window", {
-      configurable: true,
-      get: () => animationWindow,
-      set: (value) => {
-        expect(value).toBe(ownerWindow);
-      },
-    });
+    // Control only this gesture's clock. PDF.js keeps its native window.
+    Object.defineProperty(animation, "window", { configurable: true, value: animationWindow });
     scrollClock = {
       frame(timestamp) {
         expect(timestamp).toBeGreaterThanOrEqual(time);
@@ -88,8 +80,7 @@ describe("PDF scrolling", () => {
       restore() {
         animation.cancel();
         expect(callbacks.size).toBe(0);
-        if (descriptor) Object.defineProperty(animation, "window", descriptor);
-        else delete animation.window;
+        delete animation.window;
       },
     };
     return scrollClock;
