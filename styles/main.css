@@ -56,6 +56,24 @@
   transition: filter 200ms ease-in-out;
 }
 
+.pdf-view .pdf-view-page-group {
+  /* Keep the same gap as PDF.js's borderless vertical layout. */
+  --pdf-view-page-gap: 10px;
+  display: grid;
+  --scale-factor: 1;
+}
+
+.pdf-view .pdf-view-page-group > .page {
+  grid-column: 1 / -1;
+  margin-bottom: var(--pdf-view-page-gap);
+}
+
+.pdf-view .pdf-view-page-group > .page:not(.pdf-view-individual-page) {
+  grid-column: 2;
+  width: round(down, 100%, var(--scale-round-x)) !important;
+  height: auto !important;
+}
+
 .pdf-view .pdf-view-page-frames {
   display: contents;
 }
