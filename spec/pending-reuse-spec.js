@@ -291,6 +291,32 @@ describe("Native PDF pending pane item reuse", () => {
     expect(reuse).not.toHaveBeenCalled();
   }, 30000);
 
+  it("indexes each fragment immediately but applies only the latest requested destination", async () => {
+    const file = fixture("fragment.pdf", { pages: 4 });
+    const viewer = await open(file);
+    const changed = jasmine.createSpy("address changed");
+    const apply = spyOn(viewer, "applyHash").and.callThrough();
+    subscriptions.add(viewer.onDidChangeURI(changed));
+    const earlier = viewer.setFile(file, "#page=2");
+    expect(lumine.workspace.getPaneItemForURI(file)).toBeUndefined();
+    expect(lumine.workspace.getPaneItemForURI(file + "#page=2")).toBe(viewer);
+    const later = viewer.setFile(file, "#page=3");
+    await Promise.all([earlier, later]);
+    expect(apply).toHaveBeenCalledOnceWith("#page=3");
+    expect(viewer.getCurrentPage()).toBe(3);
+    expect(lumine.workspace.getPaneItemForURI(file + "#page=2")).toBeUndefined();
+    expect(lumine.workspace.getPaneItemForURI(file + "#page=3")).toBe(viewer);
+    const moved = fixture("moved.pdf", { pages: 4 });
+    viewer.setPath(moved);
+    expect(lumine.workspace.getPaneItemForURI(file + "#page=3")).toBeUndefined();
+    expect(lumine.workspace.getPaneItemForURI(moved + "#page=3")).toBe(viewer);
+    expect(changed.calls.allArgs()).toEqual([
+      [{ oldURI: file, newURI: file + "#page=2" }],
+      [{ oldURI: file + "#page=2", newURI: file + "#page=3" }],
+      [{ oldURI: file + "#page=3", newURI: moved + "#page=3" }],
+    ]);
+  }, 30000);
+
   it("keeps a permanent tab intact when another PDF is previewed", async () => {
     const first = fixture("permanent.pdf");
     const viewer = await open(first, { pending: false });
