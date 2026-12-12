@@ -110,6 +110,31 @@ test("held inputs retarget the drawn position while accumulating both outstandin
   assert.equal(clock.pendingFrames, 0);
 });
 
+test("wheel inputs just after every frame timestamp still scroll throughout the burst", async () => {
+  const clock = fixture();
+  let completion;
+  let lastInput;
+  for (let i = 0; i < 26; i++) {
+    const time = 1000 + i * 16;
+    lastInput = time + 0.5;
+    clock.setTime(lastInput);
+    const promise = clock.animation.by({ top: 20 });
+    completion ??= promise;
+    assert.equal(promise, completion);
+    const previous = clock.viewport.scrollTop;
+    clock.frame(time + 1, time);
+    if (i === 0) assert.equal(clock.viewport.scrollTop, previous);
+    else assert.ok(clock.viewport.scrollTop > previous);
+  }
+  assert.ok(clock.viewport.scrollTop > 200 + 0.75 * 26 * 20);
+  clock.frame(lastInput + 119);
+  assert.equal(clock.animation.active, true);
+  clock.frame(lastInput + 120);
+  await completion;
+  assert.equal(clock.viewport.scrollTop, 200 + 26 * 20);
+  assert.equal(clock.pendingFrames, 0);
+});
+
 test("cancellation resolves the current completion and removes its owning-window frame", async () => {
   const clock = fixture();
   const completion = clock.animation.by({ left: 100, top: 100 });
