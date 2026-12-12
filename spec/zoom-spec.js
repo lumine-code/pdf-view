@@ -738,32 +738,58 @@ describe("PDF adaptive width zoom", () => {
     );
   }
 
-  it("animates command zoom through intermediate frames while deferring canvas redraws", async () => {
-    const viewer = await open();
+  function waitForCanvas(page) {
+    return window.waitForFrames(() => page.renderingState === 3 && page.canvas?.isConnected, {
+      description: "the zoomed page canvas to finish drawing",
+    });
+  }
+
+  it("previews command zoom and updates the document only once at the final scale", async () => {
+    const viewer = await open(1000, 500, { pages: 120 });
     setMotion(viewer);
     viewer.setScale(1);
-    const updates = spyOn(viewer.pdfViewer.getPageView(0), "update").and.callThrough();
+    await viewer.goToPage(60);
+    const { pdfViewer } = viewer;
+    const page = pdfViewer.getPageView(59);
+    await waitForCanvas(page);
+    const { canvas } = page;
+    const width = page.div.getBoundingClientRect().width;
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const updates = spyOn(page, "update").and.callThrough();
+    const distantUpdates = spyOn(pdfViewer.getPageView(119), "update").and.callThrough();
+    const draw = spyOn(page, "draw").and.callThrough();
     const clock = useZoomClock(viewer);
     try {
       const finished = viewer.executeCommand("zoom-in");
       expect(viewer.zoomAnimation.active).toBe(true);
-      expect(viewer.pdfViewer.currentScale).toBe(1);
-      clock.frame(30);
-      expect(viewer.pdfViewer.currentScale).toBeGreaterThan(1);
-      expect(viewer.pdfViewer.currentScale).toBeLessThan(1.1);
-      clock.frame(75);
+      let previous = 1;
+      for (const time of [30, 75]) {
+        clock.frame(time);
+        const shown = page.div.getBoundingClientRect().width / width;
+        expect(shown).toBeGreaterThan(previous);
+        expect(shown).toBeLessThan(1.1);
+        expect(viewer.getViewState().scale).toBe(1);
+        expect(page.canvas).toBe(canvas);
+        previous = shown;
+      }
+      expect(refresh).not.toHaveBeenCalled();
+      expect(updates).not.toHaveBeenCalled();
+      expect(distantUpdates).not.toHaveBeenCalled();
+      expect(draw).not.toHaveBeenCalled();
       clock.frame(150);
       await finished;
+      await waitForCanvas(page);
       expect(clock.pendingFrames).toBe(0);
     } finally {
       clock.restore();
     }
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.1, 8);
+    expect(pdfViewer.currentScale).toBeCloseTo(1.1, 8);
     expect(viewer.zoomAnimation.active).toBe(false);
-    expect(updates.calls.count()).toBeGreaterThan(1);
-    expect(updates.calls.count()).toBeLessThan(30);
-    const scaled = updates.calls.allArgs().filter(([options]) => options.scale > 0);
-    expect(scaled.every(([options]) => options.drawingDelay > 0)).toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveBeenCalledTimes(1);
+    expect(distantUpdates).toHaveBeenCalledTimes(1);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(viewer.getCurrentPage()).toBe(60);
     await viewer.setScale("page-width", { smooth: true });
     expect(viewer.getViewState().scaleValue).toBe("page-width");
   });
@@ -814,6 +840,132 @@ describe("PDF adaptive width zoom", () => {
     expect(viewer.viewport.scrollTop).toBeGreaterThan(startTop);
     expect(renderedPages.size).toBeLessThan(5);
     expect(viewer.pagesElement.querySelectorAll("canvas").length).toBeLessThan(6);
+  });
+
+  it("retargets from the visible scale around the new pointer without an intermediate refresh", async () => {
+    const viewer = await open(650, 500, { pages: 120, rotation: 90 });
+    setMotion(viewer);
+    viewer.setScale(1);
+    await viewer.goToPage(60);
+    const { pdfViewer, viewport } = viewer;
+    const page = pdfViewer.getPageView(59);
+    await waitForCanvas(page);
+    viewport.scrollLeft = 120;
+    viewport.scrollTop = page.div.offsetTop + 100;
+    await twoFrames();
+    const rect = viewport.getBoundingClientRect();
+    const x = rect.left + 400;
+    const y = rect.top + 280;
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const clock = useZoomClock(viewer);
+    try {
+      const finished = viewer.zoomBy(1.25, [rect.left + 130, rect.top + 120]);
+      clock.frame(45);
+      const firstWidth = page.div.getBoundingClientRect().width;
+      const before = pdfPoint(viewer, x, y, 59);
+      const expectAnchored = () => {
+        const after = pdfPoint(viewer, x, y, 59);
+        for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+      };
+
+      expect(viewer.zoomBy(1.1, [x, y])).toBe(finished);
+      expect(viewer.zoomAnimation.targetScale).toBeCloseTo(1.375, 8);
+      expect(page.div.getBoundingClientRect().width).toBe(firstWidth);
+      clock.frame(55);
+      expect(page.div.getBoundingClientRect().width).toBeGreaterThan(firstWidth);
+      expectAnchored();
+      expect(refresh).not.toHaveBeenCalled();
+      clock.frame(195);
+      await finished;
+      expectAnchored();
+      expect(pdfViewer.currentScale).toBeCloseTo(1.375, 8);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("commits the visible wheel zoom at its anchor when ordinary scrolling interrupts it", async () => {
+    const viewer = await open(650, 500, { pages: 8 });
+    setMotion(viewer);
+    viewer.setScale(1);
+    const page = viewer.pdfViewer.getPageView(0);
+    await waitForCanvas(page);
+    const rect = viewer.viewport.getBoundingClientRect();
+    const x = rect.left + 210;
+    const y = rect.top + 230;
+    const before = pdfPoint(viewer, x, y);
+    const width = page.div.getBoundingClientRect().width;
+    const clock = useZoomClock(viewer);
+    try {
+      const finished = viewer.zoomBy(1.5, [x, y]);
+      clock.frame(45);
+      const shown = page.div.getBoundingClientRect().width / width;
+      expect(shown).toBeGreaterThan(1);
+      expect(shown).toBeLessThan(1.5);
+      const wheel = new WheelEvent("wheel", { deltaY: 40, cancelable: true });
+      viewer.handleWheel(wheel);
+      expect(wheel.defaultPrevented).toBe(false);
+      expect(clock.pendingFrames).toBe(0);
+      await finished;
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(shown, 5);
+      expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+      const after = pdfPoint(viewer, x, y);
+      for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("keeps the anchor relative to the pane when it moves between zoom frames", async () => {
+    const viewer = await open(650, 500);
+    setMotion(viewer);
+    viewer.setScale(1);
+    await waitForCanvas(viewer.pdfViewer.getPageView(0));
+    const origin = () => {
+      const bounds = viewer.viewport.getBoundingClientRect();
+      return [bounds.left + 210, bounds.top + 180];
+    };
+    const before = pdfPoint(viewer, ...origin());
+    const clock = useZoomClock(viewer);
+    try {
+      const finished = viewer.zoomBy(1.5, origin());
+      clock.frame(45);
+      viewer.element.style.left = "100px";
+      viewer.element.style.top = "80px";
+      for (const time of [80, 150]) {
+        clock.frame(time);
+        const after = pdfPoint(viewer, ...origin());
+        for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+      }
+      await finished;
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("restores the original range of frames when a preview is reset to its base scale", async () => {
+    const viewer = await open(650, 500, { pages: 100 });
+    setMotion(viewer);
+    viewer.setScale(1);
+    await viewer.goToPage(50);
+    await waitForCanvas(viewer.pdfViewer.getPageView(49));
+    await twoFrames();
+    const anchors = () =>
+      Array.from(viewer.pageFrames.children, (frame) => frame.style.positionAnchor);
+    const original = anchors();
+    const clock = useZoomClock(viewer);
+    try {
+      const finished = viewer.setScale(0.1, { smooth: true });
+      clock.frame(120);
+      expect(anchors().length).toBeGreaterThan(original.length);
+      viewer.setScale(1);
+      await finished;
+      expect(anchors()).toEqual(original);
+      expect(viewer.previewScale).toBeNull();
+    } finally {
+      clock.restore();
+    }
   });
 
   async function openMixedWidths() {
@@ -1003,17 +1155,22 @@ describe("PDF adaptive width zoom", () => {
     viewer.setScale(0.5);
     // Sample distinct times: a host frame near the endpoint can round to the
     // final scale before completion, and duplicate RAF timestamps are valid.
+    const page = viewer.pdfViewer.getPageView(0);
+    await waitForCanvas(page);
+    const width = page.div.getBoundingClientRect().width;
     const clock = useZoomClock(viewer);
     const scales = [];
-    const apply = viewer.zoomAnimation.apply.bind(viewer.zoomAnimation);
-    spyOn(viewer.zoomAnimation, "apply").and.callFake((scale, final) => {
-      apply(scale, final);
-      scales.push(viewer.pdfViewer.currentScale);
-    });
     try {
       const finished = viewer.setScale(0.55, { smooth: true });
-      for (let time = 15; time <= 150; time += 15) clock.frame(time);
+      for (let time = 15; time < 150; time += 15) {
+        clock.frame(time);
+        const shown = (0.5 * page.div.getBoundingClientRect().width) / width;
+        expect(shown).toBeCloseTo(viewer.previewScale, 5);
+        scales.push(shown);
+      }
+      clock.frame(150);
       await finished;
+      scales.push(viewer.pdfViewer.currentScale);
       expect(clock.pendingFrames).toBe(0);
     } finally {
       clock.restore();
@@ -1037,15 +1194,24 @@ describe("PDF adaptive width zoom", () => {
       if (viewer.zoomAnimation.active) interrupted.push(viewer.pdfViewer.currentScale);
       return cancel(options);
     });
-    let lastApplied;
-    const apply = viewer.zoomAnimation.apply.bind(viewer.zoomAnimation);
-    spyOn(viewer.zoomAnimation, "apply").and.callFake((scale, final) => {
-      apply(scale, final);
-      lastApplied = viewer.pdfViewer.currentScale;
-    });
-    await viewer.setScale("page-fit", { smooth: true });
-    expect(interrupted).toEqual([]);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(lastApplied, 8);
+    const page = viewer.pdfViewer.getPageView(0);
+    await waitForCanvas(page);
+    const clock = useZoomClock(viewer);
+    try {
+      const fitting = viewer.setScale("page-fit", { smooth: true });
+      const target = viewer.zoomAnimation.targetScale;
+      clock.frame(90);
+      await twoFrames();
+      clock.frame(149);
+      const lastWidth = page.div.getBoundingClientRect().width;
+      clock.frame(150);
+      await fitting;
+      expect(interrupted).toEqual([]);
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(target, 8);
+      expect(Math.abs(page.div.getBoundingClientRect().width - lastWidth)).toBeLessThan(2);
+    } finally {
+      clock.restore();
+    }
     await waitForPreset(viewer, "page-fit");
   });
 

@@ -23,11 +23,15 @@ function fixture(initialTime = 1000) {
     destroyed: false,
     pdfDocument: {},
     element: { ownerDocument: { defaultView: window } },
+    pageLayout: { clearPreview() {} },
     pdfViewer: {
       currentScale: 1,
-      refresh: () => refreshes++,
+      set currentScaleValue(scale) {
+        this.currentScale = scale;
+        refreshes++;
+      },
+      update() {},
     },
-    layoutChanged() {},
     onDidChangeView(callback) {
       viewChanged = callback;
       return {
@@ -42,12 +46,16 @@ function fixture(initialTime = 1000) {
   animation.captureAnchor = (origin) => ({ origin });
   animation.apply = (scale, final) => {
     applied.push({ time: now, scale, final });
-    view.pdfViewer.currentScale = scale;
+    if (final) animation.commit(scale, 1);
+    else animation.previewScale = scale;
   };
   return {
     animation,
     view,
     applied,
+    get displayedScale() {
+      return animation.previewScale ?? view.pdfViewer.currentScale;
+    },
     setTime(time) {
       assert.ok(time >= now, "The test clock must move forwards");
       now = time;
@@ -92,24 +100,50 @@ test("wheel retargets keep scaling while requested targets accumulate", async ()
     completion ??= promise;
     assert.equal(promise, completion, "Retargeting should preserve the active completion");
     assert.equal(clock.animation.targetScale, requestedScale);
-    const beforeFrame = clock.view.pdfViewer.currentScale;
+    const beforeFrame = clock.displayedScale;
     clock.frame(frameTime);
     assert.ok(
-      clock.view.pdfViewer.currentScale > beforeFrame,
+      clock.displayedScale > beforeFrame,
       `Zoom must visibly advance during wheel input ${index}`,
     );
-    assert.ok(clock.view.pdfViewer.currentScale < requestedScale);
+    assert.ok(clock.displayedScale < requestedScale);
   }
   assert.ok(requestedScale > 17, "Wheel targets should accumulate independently of drawn scale");
-  assert.ok(clock.view.pdfViewer.currentScale > 1.05);
+  assert.ok(clock.displayedScale > requestedScale * 0.7);
+  assert.equal(clock.view.pdfViewer.currentScale, 1);
+  assert.equal(clock.refreshes, 0);
   assert.equal(clock.applied.length, 30);
   assert.ok(clock.applied.every(({ final }) => !final));
 
   clock.frame(lastInputTime + 150);
   assert.equal(clock.view.pdfViewer.currentScale, requestedScale);
+  assert.equal(clock.refreshes, 1);
   assert.equal(await completion, requestedScale);
   assert.equal(clock.animation.active, false);
   assert.equal(clock.pendingFrames, 0);
+});
+
+test("wheel inputs just after every frame timestamp still zoom throughout the burst", async () => {
+  const clock = fixture();
+  let completion;
+  let lastInput;
+  for (let i = 0; i < 26; i++) {
+    const time = 1000 + i * 16;
+    lastInput = time + 0.5;
+    clock.setTime(lastInput);
+    const previous = clock.displayedScale;
+    completion = clock.animation.to(Math.exp((i + 1) * 0.02));
+    clock.frame(time + 1, time);
+    if (i === 0) assert.equal(clock.displayedScale, previous);
+    else assert.ok(clock.displayedScale > previous);
+  }
+  assert.ok(clock.displayedScale > 1.5);
+  assert.equal(clock.refreshes, 0);
+  clock.frame(lastInput + 149);
+  assert.equal(clock.animation.active, true);
+  clock.frame(lastInput + 150);
+  assert.equal(await completion, Math.exp(26 * 0.02));
+  assert.equal(clock.refreshes, 1);
 });
 
 test("zoom starts at the input time and finishes after 150 ms without an empty frame", async () => {
@@ -118,8 +152,8 @@ test("zoom starts at the input time and finishes after 150 ms without an empty f
   const completion = clock.animation.to(2, { onComplete: () => completions++ });
 
   clock.frame(1290);
-  assert.ok(clock.view.pdfViewer.currentScale > 1);
-  assert.ok(clock.view.pdfViewer.currentScale < 2);
+  assert.ok(clock.displayedScale > 1);
+  assert.ok(clock.displayedScale < 2);
   assert.equal(clock.applied[0].final, false);
 
   clock.frame(1400);
@@ -136,7 +170,7 @@ test("cancellation resolves completion and clears the active animation", async (
   let completions = 0;
   const completion = clock.animation.to(2, { onComplete: () => completions++ });
   clock.frame(1040);
-  const interruptedScale = clock.view.pdfViewer.currentScale;
+  const interruptedScale = clock.displayedScale;
 
   clock.animation.cancel();
 
@@ -155,13 +189,25 @@ test("a frame timestamp preceding the input cannot reverse a zoom", async () => 
   // RAF timestamps describe the frame's start, which can precede a later
   // input's performance.now() even though the callback runs after that input.
   clock.frame(1001, 999);
-  assert.equal(clock.view.pdfViewer.currentScale, 1);
+  assert.equal(clock.displayedScale, 1);
   assert.equal(clock.animation.active, true);
   clock.frame(1030);
-  assert.ok(clock.view.pdfViewer.currentScale > 1);
-  assert.ok(clock.view.pdfViewer.currentScale < 1.1);
+  assert.ok(clock.displayedScale > 1);
+  assert.ok(clock.displayedScale < 1.1);
   clock.frame(1150);
   assert.equal(await completion, 1.1);
+});
+
+test("retiring a document discards its pending preview without changing the scale", async () => {
+  const clock = fixture();
+  const completion = clock.animation.to(2);
+  clock.frame(1030);
+  assert.ok(clock.displayedScale > 1);
+  clock.animation.cancel({ redraw: false });
+  assert.equal(await completion, undefined);
+  assert.equal(clock.displayedScale, 1);
+  assert.equal(clock.refreshes, 0);
+  assert.equal(clock.pendingFrames, 0);
 });
 
 test("zoom resumes on a new window clock even when the previous window stops painting", async () => {
@@ -170,7 +216,7 @@ test("zoom resumes on a new window clock even when the previous window stops pai
   let finished = 0;
   const completion = first.animation.to(2, { onComplete: () => finished++ });
   first.frame(1040);
-  const drawn = first.view.pdfViewer.currentScale;
+  const drawn = first.displayedScale;
   const stale = first.pendingCallback;
   first.moveTo(next);
   assert.equal(first.pendingFrames, 0);
@@ -178,13 +224,33 @@ test("zoom resumes on a new window clock even when the previous window stops pai
   stale(1200);
   assert.equal(first.applied.length, 1);
   next.frame(5);
-  assert.equal(first.view.pdfViewer.currentScale, drawn);
+  assert.equal(first.displayedScale, drawn);
   next.frame(115);
   assert.equal(await completion, 2);
   assert.equal(finished, 1);
   assert.equal(first.refreshes, 1);
   assert.equal(first.observing, false);
   assert.equal(next.pendingFrames, 0);
+});
+
+test("a retargeted zoom carries the time left until its new deadline to another window", async () => {
+  const first = fixture();
+  const next = fixture(5);
+  const completion = first.animation.to(2);
+  first.frame(1040);
+  first.setTime(1060);
+  assert.equal(first.animation.to(3), completion);
+  first.frame(1070);
+  const drawn = first.displayedScale;
+  first.moveTo(next);
+  next.frame(5);
+  assert.equal(first.displayedScale, drawn);
+  // The retarget ends at 1210 on the first clock, 140 ms after the move.
+  next.frame(144);
+  assert.equal(first.animation.active, true);
+  next.frame(145);
+  assert.equal(await completion, 3);
+  assert.equal(first.refreshes, 1);
 });
 
 test("a reduced-motion retarget settles once and a stale callback cannot redraw it", async () => {
