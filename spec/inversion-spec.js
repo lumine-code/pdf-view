@@ -112,7 +112,9 @@ describe("PDF color inversion through a display provider", () => {
     viewer.pageFrames.style.removeProperty("display");
     viewer.pdfViewer.scrollMode = ScrollMode.VERTICAL;
     await conditionPromise(() => viewer.pageFrames.childElementCount === 3, "all page frames");
-    expect(frame.isConnected).toBe(false);
+    // Page two survives the mode switch, so its frame should also survive.
+    expect(viewer.pageFrames.children[1]).toBe(frame);
+    expect(frame.getBoundingClientRect().toJSON()).toEqual(page.getBoundingClientRect().toJSON());
   });
 
   it("keeps inversion across document reloads and tracks copied panes", async () => {

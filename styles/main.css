@@ -17,6 +17,10 @@
   anchor-scope: all;
 }
 
+.pdf-view .pdf-view-container.is-previewing-fit {
+  overflow-x: hidden;
+}
+
 .pdf-view > .lumine-scrollbar-overlay {
   /* The viewport fills the pane, so the rail can follow its edge before the next measurement. */
   right: 0;
@@ -30,6 +34,7 @@
 .pdf-view .pdfViewer {
   width: max-content;
   min-width: 100%;
+  transform-origin: 50% 0;
 }
 
 .pdf-view .pdfViewer .page {

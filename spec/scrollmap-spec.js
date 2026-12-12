@@ -195,6 +195,28 @@ describe("PDF overview through scrollmap.widget", () => {
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
   });
 
+  it("keeps vertical markers during width changes and waits for the committed fit", async () => {
+    const widget = await create();
+    const setItems = spyOn(widget, "setItems").and.callThrough();
+    viewer.pdfViewer.getPageView.calls.reset();
+    metrics.width = 450;
+    events.emit("view", { location: {} });
+    await lumine.views.getNextUpdatePromise();
+    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
+    expect(setItems).not.toHaveBeenCalled();
+
+    viewer.resizePreview = { active: true };
+    metrics.total = 2300;
+    events.emit("view", { location: {} });
+    await lumine.views.getNextUpdatePromise();
+    expect(setItems).not.toHaveBeenCalled();
+    viewer.resizePreview.active = false;
+    viewer.pdfViewer.currentScale = 1.15;
+    viewer.eventBus.emit("scalechanging");
+    await lumine.views.getNextUpdatePromise();
+    expect(setItems).toHaveBeenCalledTimes(1);
+  });
+
   it("projects zoomed pages against the current scroll height before the scrollbar updates", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();

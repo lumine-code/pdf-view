@@ -77,6 +77,77 @@ describe("PDF background and paper edges", () => {
     ).toBeLessThan(1.1);
   });
 
+  it("limits anchored frames to nearby pages and releases them on jumps and teardown", async () => {
+    await mount(1000, 800, 120);
+    await viewer.whenReady();
+    const { pdfViewer, pageFrames, pagesElement } = viewer;
+    const framedPages = () => [...pagesElement.children].filter((page) => page.style.anchorName);
+    function checkFrame(page) {
+      const pages = framedPages();
+      expect(pages.length).toBeLessThanOrEqual(6);
+      expect(pages).toContain(page);
+      expect([...pageFrames.children].map((frame) => frame.style.positionAnchor)).toEqual(
+        pages.map((item) => item.style.anchorName),
+      );
+      const frame = pageFrames.children[pages.indexOf(page)];
+      expect(frame.getBoundingClientRect().toJSON()).toEqual(page.getBoundingClientRect().toJSON());
+      return frame;
+    }
+
+    const first = pdfViewer.getPageView(0).div;
+    const firstFrame = checkFrame(first);
+    const middle = pdfViewer.getPageView(59).div;
+    expect(middle.style.anchorName).toBe("");
+    await viewer.goToPage(60);
+    expect(first.style.anchorName).toBe("");
+    expect(firstFrame.isConnected).toBeFalse();
+    const middleFrame = checkFrame(middle);
+    await viewer.goToPage(59);
+    checkFrame(pdfViewer.getPageView(58).div);
+    expect(checkFrame(middle)).toBe(middleFrame);
+
+    await viewer.destroy();
+    expect(middle.style.anchorName).toBe("");
+    expect(pageFrames.childElementCount).toBe(0);
+  });
+
+  it("leaves anchors and clips untouched when the visible rows have not changed", async () => {
+    await mount(1000, 800, 12);
+    await viewer.whenReady();
+    const { pdfViewer, pageFrames, pagesElement } = viewer;
+    pdfViewer.update();
+    const observer = new MutationObserver(() => {});
+    try {
+      observer.observe(pageFrames, { subtree: true, childList: true, attributes: true });
+      for (const page of pagesElement.children)
+        observer.observe(page, { attributeFilter: ["style"] });
+      pdfViewer.update();
+      expect(observer.takeRecords().length).toBe(0);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("releases hidden anchors and restores the current page when its pane returns", async () => {
+    await mount(1000, 800, 12);
+    await viewer.whenReady();
+    await viewer.goToPage(7);
+    const page = viewer.pdfViewer.getPageView(6).div;
+    expect(page.style.anchorName).not.toBe("");
+    viewer.element.style.display = "none";
+    await conditionPromise(
+      () => viewer.pageFrames.childElementCount === 0,
+      "hidden frames released",
+    );
+    expect(page.style.anchorName).toBe("");
+    viewer.element.style.display = "";
+    await conditionPromise(() => page.style.anchorName, "visible frame restored");
+    const frame = [...viewer.pageFrames.children].find(
+      (item) => item.style.positionAnchor === page.style.anchorName,
+    );
+    expect(frame.getBoundingClientRect().toJSON()).toEqual(page.getBoundingClientRect().toJSON());
+  });
+
   it("draws the page frame outside the paper so width fitting clips the sides", async () => {
     // A Letter sheet measures exactly 816 CSS pixels wide at 100%.
     await mount(816);
