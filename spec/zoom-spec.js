@@ -454,6 +454,71 @@ describe("PDF adaptive width zoom", () => {
     });
   }
 
+  async function mixedSheets() {
+    const viewer = await open(620, 350, {
+      pageSizes: Array.from({ length: 10 }, (_, index) => [index % 2 ? 960 : 612, 792]),
+    });
+    for (let page = 2; page <= 6; page++) await viewer.ensurePageGeometry(page);
+    await viewer.goToPage(1);
+    await twoFrames();
+    return viewer;
+  }
+
+  it("tracks the reading page during a burst and fits only the sheet where it stops", async () => {
+    const viewer = await mixedSheets();
+    const { viewport, pdfViewer } = viewer;
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const initial = pdfViewer.currentScale;
+    for (let number = 2; number <= 6; number++) {
+      viewport.scrollTop = pdfViewer.getPageView(number - 1).div.offsetTop + 190;
+      viewport.dispatchEvent(new Event("scroll"));
+      // Geometry hints can arrive while newly visible pages are still loading.
+      viewer.adaptiveZoom.schedule();
+      await window.flushMicrotasks();
+      expect(viewer.getCurrentPage()).toBe(number);
+      expect(pdfViewer.currentScale).toBe(initial);
+      expect(refresh).not.toHaveBeenCalled();
+    }
+    const y = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+    const readingY = () => pdfPoint(viewer, viewportCenterX(viewport), y, 5)[1];
+    const point = readingY();
+    // At a scroll limit the last wheel event can arrive without another scroll.
+    viewer.handleWheel(new WheelEvent("wheel", { deltaY: 10 }));
+    await waitForWidth(viewer, 6);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(Math.abs(readingY() - point)).toBeLessThan(2);
+  });
+
+  it("lets a scrolling gesture reach its target before fitting a wider sheet", async () => {
+    const viewer = await mixedSheets();
+    setMotion(viewer);
+    const { viewport, pdfViewer } = viewer;
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const target = pdfViewer.getPageView(5).div.offsetTop + 70;
+    await viewer.scrollBy({ top: target - viewport.scrollTop });
+    expect(viewport.scrollTop).toBe(target);
+    expect(refresh).not.toHaveBeenCalled();
+    await waitForWidth(viewer, 6);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not revive a pending scroll fit after a manual zoom or navigation", async () => {
+    const viewer = await mixedSheets();
+    const { viewport, pdfViewer } = viewer;
+    viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(viewer.getCurrentPage()).toBe(2);
+    await viewer.goToPage(4);
+    expect(pdfViewer.currentScale).toBeCloseTo(620 / 1280, 6);
+    viewport.scrollTop = pdfViewer.getPageView(4).div.offsetTop;
+    viewport.dispatchEvent(new Event("scroll"));
+    viewer.setScale(1.25);
+    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    await window.timeoutPromise(150);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(pdfViewer.currentScale).toBe(1.25);
+  });
+
   it("keeps the PDF point under the reading line when scrolling across a short sheet", async () => {
     const viewer = await open(620, 350, {
       pageSizes: [
