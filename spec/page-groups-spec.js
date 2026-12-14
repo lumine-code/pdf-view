@@ -36,6 +36,23 @@ describe("Large PDF page groups", () => {
   const page = (number) => viewer.pdfViewer.getPageView(number - 1);
   const groups = () => [...viewer.pagesElement.querySelectorAll(".pdf-view-page-group")];
 
+  it("rounds grouped page widths even before the renderer supplies its pixel step", () => {
+    const root = document.createElement("div");
+    root.className = "pdf-view";
+    const group = document.createElement("div");
+    group.className = "pdf-view-page-group";
+    group.style.gridTemplateColumns = "0 107.75px 0";
+    const sheet = document.createElement("div");
+    sheet.className = "page";
+    sheet.style.setProperty("--scale-round-x", "initial");
+    group.append(sheet);
+    root.append(group);
+    jasmine.attachToDOM(root);
+    expect(sheet.getBoundingClientRect().width).toBe(107);
+    sheet.style.setProperty("--scale-round-x", "4px");
+    expect(sheet.getBoundingClientRect().width).toBe(104);
+  });
+
   async function rendered(number) {
     await window.waitForFrames(
       () => page(number).renderingState === 3 && page(number).canvas?.isConnected,

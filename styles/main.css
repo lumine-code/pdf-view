@@ -70,7 +70,7 @@
 
 .pdf-view .pdf-view-page-group > .page:not(.pdf-view-individual-page) {
   grid-column: 2;
-  width: round(down, 100%, var(--scale-round-x)) !important;
+  width: round(down, 100%, var(--scale-round-x, 1px)) !important;
   height: auto !important;
 }
 
