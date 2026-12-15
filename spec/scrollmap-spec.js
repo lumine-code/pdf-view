@@ -385,13 +385,15 @@ describe("PDF overview through scrollmap.widget", () => {
     try {
       await lumine.packages.activatePackage("marker");
       const pack = await lumine.packages.activatePackage("scrollmap");
+      // Match the PDF scrollport. A non-scrolling gutter has no mounted track.
+      viewer.viewport.style.cssText = "position:absolute;inset:0;overflow:auto";
       overview = new PdfScrollmap(viewer, pack.mainModule.provideScrollmapWidget(), navigation);
-      overview.simplemap.element.style.cssText =
-        "position:absolute;width:8px;height:400px;top:0;right:0";
-      await lumine.views.getNextUpdatePromise();
       const widget = overview.simplemap;
       expect(widget.canvas).not.toBeNull();
       expect(widget.element.querySelector("canvas")).not.toBeNull();
+      await window.waitForFrames(() => widget.element.isConnected && widget.drawnItems.length > 0, {
+        description: "the PDF scrollport to mount its track and paint the markers",
+      });
       expect(widget.drawnItems.some((item) => item.cls === "marker-pdf-h2")).toBe(true);
       expect(widget.drawnItems.some((item) => item.cls === "marker-pdf-viewport")).toBe(false);
       expect(widget.drawnItems.some((item) => item.end !== undefined)).toBe(false);
