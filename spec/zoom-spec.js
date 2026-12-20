@@ -548,6 +548,51 @@ describe("PDF adaptive width zoom", () => {
     });
   }
 
+  it("defers fitting a wider sheet across a pause between precise step pixels", async () => {
+    const viewer = await mixedSheets();
+    setMotion(viewer);
+    lumine.config.set("editor.smoothScrolling", true);
+    lumine.config.set("editor.commandScrollDistance", 1 / 64);
+    const { viewport, pdfViewer, pageScroller } = viewer;
+    viewer.focus();
+    const initial = pdfViewer.currentScale;
+    viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop - viewer.pageLayout.focusLine() - 2;
+    await twoFrames();
+    // Advance only the keyboard gesture. The native fit timer keeps running.
+    let draw;
+    spyOn(pageScroller.frame, "schedule").and.callFake((owner, callback) => {
+      draw = callback;
+    });
+    const key = (type) =>
+      viewport.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: "PageDown",
+          code: "PageDown",
+          altKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    key("keydown");
+    const start = window.performance.now();
+    try {
+      for (let ms = 25; ms <= 500; ms += 25) draw(start + ms);
+      expect(viewer.getCurrentPage()).toBe(2);
+      expectVisibleWidth(viewer, 2);
+      const top = viewport.scrollTop;
+      await window.timeoutPromise(150);
+      expect(pdfViewer.currentScale).toBe(initial);
+      expect(pageScroller.active).toBeTrue();
+      for (let ms = 525; ms <= 750; ms += 25) draw(start + ms);
+      expect(viewport.scrollTop).toBeGreaterThan(top);
+    } finally {
+      key("keyup");
+    }
+    expect(pageScroller.active).toBeFalse();
+    await waitForWidth(viewer, 2);
+  });
+
   it("applies the live fit on the Alt-wheel frame before the native scroll event", async () => {
     const viewer = await mixedSheets();
     setMotion(viewer);

@@ -42,6 +42,29 @@ describe("PDF viewer ownership and service lifetimes", () => {
     return viewer;
   }
 
+  it("keeps existing page commands available without the optional scroll step controller", async () => {
+    const scrollbars = lumine.scrollbars;
+    Object.defineProperty(scrollbars, "createPageScroller", {
+      configurable: true,
+      value: undefined,
+    });
+    let viewer;
+    try {
+      viewer = createViewer();
+    } finally {
+      delete scrollbars.createPageScroller;
+    }
+    viewer.element.style.cssText = "position:absolute;width:650px;height:420px;top:0;left:0";
+    await lumine.workspace.open(viewer);
+    await viewer.whenReady();
+    viewer.setScale(2);
+    expect(viewer.getCurrentPage()).toBe(1);
+    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:scroll-step-down")).toBeFalse();
+    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:next-page")).toBeTrue();
+    await lumine.commands.dispatch(viewer.viewport, "pdf-view:next-page");
+    expect(viewer.getCurrentPage()).toBe(2);
+  });
+
   function buildService() {
     const emitter = new Emitter();
     const jobs = new Map();

@@ -86,6 +86,88 @@ describe("PDF scrolling", () => {
     return scrollClock;
   }
 
+  it("scrolls by normal and precise steps without replacing page navigation", async () => {
+    lumine.config.set("editor.smoothScrolling", false);
+    lumine.config.set("editor.commandScrollDistance", 0.25);
+    const port = viewer.viewport;
+    viewer.focus();
+    port.scrollTop = 200;
+    const height = port.clientHeight - lumine.scrollbars.getGeometry(port).scrollEndInset;
+    const page = (target, key, shiftKey = false) => {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        code: key,
+        altKey: true,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(event);
+      target.dispatchEvent(new KeyboardEvent("keyup", { key, code: key, bubbles: true }));
+      return event;
+    };
+    expect(page(port, "PageDown").defaultPrevented).toBeTrue();
+    expect(port.scrollTop).toBeNear(200 + height / 4);
+    const top = port.scrollTop;
+    page(port, "PageUp", true);
+    expect(port.scrollTop).toBeNear(top - height / 16);
+    const precise = port.scrollTop;
+    await lumine.commands.dispatch(port, "pdf-view:scroll-step-down-precisely");
+    expect(port.scrollTop).toBeNear(precise + height / 16);
+    expect(document.activeElement).toBe(port);
+    const input = viewer.toolbar.pageInput;
+    input.focus();
+    const before = port.scrollTop;
+    expect(page(input, "PageDown", true).defaultPrevented).toBeFalse();
+    expect(port.scrollTop).toBe(before);
+  });
+
+  it("keeps a held page shortcut linear, switches precision and stops on Alt release", () => {
+    const port = viewer.viewport;
+    // A focused annotation moves to the stable viewport when scrolling starts.
+    const link = document.createElement("a");
+    link.href = "#page=2";
+    viewer.pagesElement.querySelector(".page").append(link);
+    link.focus({ preventScroll: true });
+    expect(document.activeElement).toBe(link);
+    const frames = [];
+    const owner = port.ownerDocument.defaultView;
+    const now = owner.performance.now();
+    spyOn(owner.performance, "now").and.returnValue(now);
+    spyOn(viewer.pageScroller.frame, "schedule").and.callFake((window, callback) => {
+      expect(window).toBe(owner);
+      frames.push(callback);
+    });
+    const send = (type, key, extra = {}) =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent(type, {
+          key,
+          code: key,
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+          ...extra,
+        }),
+      );
+    port.scrollTop = 100;
+    const height = port.clientHeight - lumine.scrollbars.getGeometry(port).scrollEndInset;
+    send("keydown", "PageDown");
+    expect(document.activeElement).toBe(port);
+    for (let i = 1; i <= 12; i++) frames.shift()(now + i * 25);
+    expect(port.scrollTop).toBeNear(100 + height / 2);
+    send("keydown", "Shift", { shiftKey: true });
+    send("keydown", "PageDown", { shiftKey: true, repeat: true });
+    for (let i = 13; i <= 18; i++) frames.shift()(now + i * 25);
+    expect(port.scrollTop).toBeNear(100 + (height * 9) / 16);
+    const stopped = port.scrollTop;
+    send("keyup", "Alt", { altKey: false, shiftKey: true });
+    send("keydown", "PageDown", { altKey: false, shiftKey: true, repeat: true });
+    frames.shift()(now + 500);
+    expect(port.scrollTop).toBe(stopped);
+    expect(frames.length).toBe(0);
+    send("keyup", "PageDown", { altKey: false });
+  });
+
   it("animates both axes and accumulates held arrows through the public commands", async () => {
     const commands = lumine.commands
       .findCommands({ target: viewer.viewport })

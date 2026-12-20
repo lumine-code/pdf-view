@@ -59,6 +59,25 @@
                 {
                   "label": "Scroll One Screen Down",
                   "command": "pdf-view:page-down"
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "label": "Scroll Step Up",
+                  "command": "pdf-view:scroll-step-up"
+                },
+                {
+                  "label": "Scroll Step Down",
+                  "command": "pdf-view:scroll-step-down"
+                },
+                {
+                  "label": "Scroll Step Up Precisely",
+                  "command": "pdf-view:scroll-step-up-precisely"
+                },
+                {
+                  "label": "Scroll Step Down Precisely",
+                  "command": "pdf-view:scroll-step-down-precisely"
                 }
               ]
             },

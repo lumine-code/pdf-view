@@ -50,6 +50,8 @@ Commands available in `.pdf-view`:
 - `pdf-view:scroll-down`: scroll down smoothly,
 - `pdf-view:scroll-left`: scroll left smoothly,
 - `pdf-view:scroll-right`: scroll right smoothly,
+- `pdf-view:scroll-step-up` and `pdf-view:scroll-step-down`: use Alt+Page Up or Alt+Page Down to scroll a quarter of the viewport by default,
+- `pdf-view:scroll-step-up-precisely` and `pdf-view:scroll-step-down-precisely`: add Shift for a quarter of the normal step and speed,
 - `pdf-view:page-up`: scroll up by one viewport,
 - `pdf-view:page-down`: scroll down by one viewport,
 - `pdf-view:refresh`: reload the PDF and preserve the current view,
