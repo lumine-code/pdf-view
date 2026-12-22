@@ -30,7 +30,8 @@
 
 /* Preserve the native scroll range while the paper follows the reading line.
    The absolutely positioned outlines must be clipped along with the pages. */
-.pdf-view .is-previewing-scroll > .pdf-view-page-clip {
+.pdf-view .is-previewing-scroll > .pdf-view-page-clip,
+.pdf-view .pdf-view-page-clip.is-reloading {
   position: relative;
   overflow: clip;
 }
@@ -49,6 +50,24 @@
   width: max-content;
   min-width: 100%;
   transform-origin: 50% 0;
+}
+
+.pdf-view .pdf-view-reload-preview {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  overflow: clip;
+  background-color: var(--app-background-color);
+  pointer-events: none;
+}
+
+.pdf-view .pdf-view-reload-preview > div {
+  position: absolute;
+  outline: 1px solid var(--base-border-color);
+}
+
+.pdf-view .pdf-view-reload-preview + .pdf-view-container {
+  opacity: 0;
 }
 
 .pdf-view .pdfViewer .page {

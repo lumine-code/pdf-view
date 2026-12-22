@@ -107,6 +107,89 @@ describe("PDF viewing while a compiler replaces its output", () => {
     };
   }
 
+  it("keeps both visible sheets in place until the replacement has painted both", async () => {
+    const file = await open();
+    const building = compiler(file);
+    const { pdfViewer, viewport, eventBus, pdfDocument } = viewer;
+    viewer.setScale(1.25);
+    const page = (number) => pdfViewer.getPageView(number - 1);
+    viewport.scrollTop = page(7).div.offsetTop - 260;
+    viewport.scrollLeft = 35;
+    pdfViewer.update();
+    await rendered(6);
+    await rendered(7);
+    const old = [page(6).canvas, page(7).canvas];
+    const before = old.map((canvas) => canvas.getBoundingClientRect().toJSON());
+    const { scrollWidth, scrollHeight, scrollLeft, scrollTop } = viewport;
+    const checkPreview = () => {
+      expect(getComputedStyle(viewport).opacity).toBe("0");
+      expect(viewer.pageClip.inert).toBeTrue();
+      for (const [index, canvas] of old.entries()) {
+        expect(canvas.isConnected).toBeTrue();
+        expect(canvas.closest(".pdf-view-reload-preview")?.inert).toBeTrue();
+        expect(canvas.getBoundingClientRect().toJSON()).toEqual(before[index]);
+      }
+    };
+
+    // Let several real frames pass during positioning, then hold the less
+    // visible sheet independently of the first replacement canvas.
+    const { promise, resolve } = Promise.withResolvers();
+    gates.push(resolve);
+    const geometry = viewer.ensurePageGeometry.bind(viewer);
+    const positioning = spyOn(viewer, "ensurePageGeometry").and.callFake(async (number) => {
+      await promise;
+      return geometry(number);
+    });
+    const queue = pdfViewer.renderingQueue;
+    const render = queue.renderView.bind(queue);
+    const drawing = spyOn(queue, "renderView").and.callFake((sheet) =>
+      sheet.id === 6 ? false : render(sheet),
+    );
+    const started = [];
+    eventBus.on("pagerender", ({ pageNumber }) => {
+      if (viewer.pdfDocument !== pdfDocument) started.push(pageNumber);
+    });
+    const locations = [];
+    subscriptions.add(
+      viewer.onDidChangeView(({ location }) => {
+        if (location) locations.push(location.pageNumber);
+      }),
+    );
+    lumine.config.set("pdf-view.autoRefresh", true);
+    building(true);
+    fs.writeFileSync(file, createPdf({ pages: 10 }));
+    building(false);
+    await conditionPromise(() => positioning.calls.any(), "reload positioning", 10000);
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise(requestAnimationFrame);
+      checkPreview();
+      expect(viewport.scrollWidth).toBe(scrollWidth);
+      expect(viewport.scrollHeight).toBe(scrollHeight);
+      expect(viewport.scrollLeft).toBe(scrollLeft);
+      expect(viewport.scrollTop).toBe(scrollTop);
+    }
+    expect(started).not.toContain(1);
+    expect(locations).not.toContain(1);
+    resolve();
+    await viewer.whenReady();
+    await rendered(7);
+    checkPreview();
+    expect(started[0]).toBe(7);
+    drawing.and.callThrough();
+    pdfViewer.update();
+    await rendered(6);
+    expect(viewport.scrollHeight).toBeLessThan(scrollHeight);
+    expect(viewer.pageClip.inert).toBeFalse();
+    expect(getComputedStyle(viewport).opacity).toBe("1");
+    expect(old.every((canvas) => !canvas.isConnected)).toBeTrue();
+    expect(locations).not.toContain(1);
+    for (const [index, number] of [6, 7].entries()) {
+      const rect = page(number).canvas.getBoundingClientRect();
+      expect(rect.top).toBeCloseTo(before[index].top, 0);
+      expect(rect.left).toBeCloseTo(before[index].left, 0);
+    }
+  }, 30000);
+
   it("keeps uncached pages readable through truncation, deletion and rewriting until the build finishes", async () => {
     const file = await open();
     const building = compiler(file);

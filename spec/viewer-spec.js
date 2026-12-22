@@ -414,6 +414,13 @@ describe("Native PDF view", () => {
   it("restores the previous live document when reload positioning fails", async () => {
     await open({ pages: 3 });
     await viewer.setAutoWidth();
+    await viewer.goToPage(2);
+    await conditionPromise(
+      () => viewer.pdfViewer.getPageView(1).renderingState === 3,
+      "original second page",
+    );
+    const original = viewer.pdfViewer.getPageView(1).canvas;
+    const top = viewer.viewport.scrollTop;
     const previous = viewer.document;
     const failure = new Error("PDF initial positioning failed");
     const position = spyOn(viewer.adaptiveZoom, "update").and.rejectWith(failure);
@@ -427,6 +434,14 @@ describe("Native PDF view", () => {
     expect(previous.closed).toBe(false);
     expect(await viewer.whenReady()).toBe(viewer);
     position.and.callThrough();
+    await conditionPromise(
+      () => viewer.pdfViewer.getPageView(1).renderingState === 3,
+      "restored second page",
+    );
+    expect(viewer.viewport.scrollTop).toBe(top);
+    expect(getComputedStyle(viewer.viewport).opacity).toBe("1");
+    expect(original.isConnected).toBeFalse();
+    expect(viewer.element.querySelector(".pdf-view-reload-preview")).toBeNull();
     expect(await viewer.scrollToDestination([2, { name: "Fit" }])).toBe(true);
   });
 
@@ -470,6 +485,7 @@ describe("Native PDF view", () => {
     );
     await viewer.destroy();
     await pending;
+    expect(viewer.pageClip.classList.contains("is-reloading")).toBeFalse();
     expect(previous.closed).toBe(true);
     expect(viewer.document.closed).toBe(true);
   });
