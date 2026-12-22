@@ -130,6 +130,78 @@ describe("Native PDF view", () => {
     }
   });
 
+  it("settles a zoom started during reload before replacing the old document", async () => {
+    await open({ pages: 5 });
+    viewer.setScale(1.25);
+    const PdfDocument = require("../lib/document");
+    const original = PdfDocument.prototype.open;
+    const opening = Promise.withResolvers();
+    const blocked = Promise.withResolvers();
+    spyOn(PdfDocument.prototype, "open").and.callFake(async function (...args) {
+      const pdf = await original.apply(this, args);
+      opening.resolve();
+      await blocked.promise;
+      return pdf;
+    });
+    const pending = viewer.reload();
+    const animation = viewer.zoomAnimation;
+    try {
+      await opening.promise;
+      spyOn(animation, "requestFrame").and.stub();
+      const matchMedia = animation.window.matchMedia.bind(animation.window);
+      spyOn(animation.window, "matchMedia").and.callFake((query) =>
+        query === "(prefers-reduced-motion: reduce)" ? { matches: false } : matchMedia(query),
+      );
+      viewer.setScale(2, { smooth: true });
+      animation.tick(animation.duration / 2);
+      const scale = animation.previewScale;
+      expect(scale).toBeGreaterThan(1.25);
+      expect(scale).toBeLessThan(2);
+      expect(viewer.pagesElement.style.transform).not.toBe("");
+      blocked.resolve();
+      await pending;
+      expect(animation.active).toBeFalse();
+      expect(viewer.pagesElement.style.transform).toBe("");
+      expect(viewer.pdfViewer.currentScale).toBeCloseTo(scale, 5);
+    } finally {
+      blocked.resolve();
+      animation.cancel({ redraw: false });
+      await pending;
+    }
+  });
+
+  it("coalesces a repeated explicit reload and still opens the latest file", async () => {
+    await open({ pages: 3 });
+    const blocked = Promise.withResolvers();
+    const positioning = Promise.withResolvers();
+    const geometry = viewer.ensurePageGeometry.bind(viewer);
+    spyOn(viewer, "ensurePageGeometry").and.callFake(async (page) => {
+      positioning.resolve();
+      await blocked.promise;
+      return geometry(page);
+    });
+    const loads = [];
+    const subscription = viewer.onDidLoad((pdf) => loads.push(pdf.numPages));
+    fs.writeFileSync(viewer.getPath(), createPdf({ pages: 4 }));
+    const first = viewer.reload();
+    try {
+      await positioning.promise;
+      expect(viewer.reloadPreview.positioning).toBeTrue();
+      fs.writeFileSync(viewer.getPath(), createPdf({ pages: 5 }));
+      const second = viewer.reload();
+      expect(second).not.toBe(first);
+      expect(viewer.reload()).toBe(second);
+      blocked.resolve();
+      await second;
+      expect(viewer.getPageCount()).toBe(5);
+      expect(loads).toEqual([4, 5]);
+    } finally {
+      subscription.dispose();
+      blocked.resolve();
+      await first;
+    }
+  });
+
   it("publishes loaded document metadata and retires reload observations", async () => {
     await open({ pages: 3 });
     const changed = jasmine.createSpy("PDF metadata changed");
