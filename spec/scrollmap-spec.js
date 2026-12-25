@@ -152,6 +152,12 @@ describe("PDF overview through scrollmap.widget", () => {
     return overview.simplemap;
   }
 
+  function flushDocumentReads() {
+    // Previews intentionally enqueue no measurement. Queue a read so the
+    // assertion runs after a document update even when the editor is idle.
+    return new Promise((resolve) => lumine.views.readDocument(resolve));
+  }
+
   it("positions bookmarks from real page geometry without duplicating the native scroll thumb", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
@@ -254,37 +260,44 @@ describe("PDF overview through scrollmap.widget", () => {
     viewer.searchAdapter.counts = [0, 0, 1];
     searchEvents.emit("update");
     viewer.eventBus.emit("scalechanging");
-    await lumine.views.getNextUpdatePromise();
+    await flushDocumentReads();
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
     expect(setItems).not.toHaveBeenCalled();
 
     viewer.zoomAnimation.active = false;
     events.emit("view", { location: {} });
-    await lumine.views.getNextUpdatePromise();
+    await flushDocumentReads();
     expect(setItems).toHaveBeenCalledTimes(1);
     expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(75);
   });
 
   it("keeps vertical markers during width changes and waits for the committed fit", async () => {
     const widget = await create();
+    const previousItems = widget.items;
     const setItems = spyOn(widget, "setItems").and.callThrough();
     viewer.pdfViewer.getPageView.calls.reset();
     metrics.width = 450;
     events.emit("view", { location: {} });
-    await lumine.views.getNextUpdatePromise();
+    await flushDocumentReads();
     expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
     expect(setItems).not.toHaveBeenCalled();
 
     viewer.previewScale = 1.15;
     metrics.total = 2300;
     events.emit("view", { location: {} });
-    await lumine.views.getNextUpdatePromise();
+    await flushDocumentReads();
+    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
     expect(setItems).not.toHaveBeenCalled();
+    expect(widget.items).toBe(previousItems);
+
     viewer.previewScale = null;
     viewer.pdfViewer.currentScale = 1.15;
     viewer.eventBus.emit("scalechanging");
-    await lumine.views.getNextUpdatePromise();
+    await flushDocumentReads();
     expect(setItems).toHaveBeenCalledTimes(1);
+    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBeCloseTo(
+      (500 / 2300) * 100,
+    );
   });
 
   it("projects zoomed pages against the current scroll height before the scrollbar updates", async () => {
