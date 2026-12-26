@@ -61,6 +61,7 @@ test("opening does not extract text; scanning keeps exact counts without occurre
     assert.equal(adapter.getResultCount(), 14400);
     assert.equal(adapter.isPending(), false);
     assert.equal(adapter.counts.length, 12);
+    assert.equal(adapter.counting.size, 0);
     assert.ok(adapter.cache.size <= 4);
     assert.ok(adapter.pageMatches.filter(Boolean).length <= 6);
     assert.ok(adapter.pageMatches.every((matches) => matches.length <= 201));
@@ -176,11 +177,52 @@ test("a new query cancels obsolete scanning without restarting in-flight text ex
     const first = adapter.search({ findPattern: "old" });
     assert.equal(adapter.isPending(), true);
     const second = adapter.search({ findPattern: "new" });
+    await first;
+    assert.equal(adapter.isPending(), true);
     resume();
-    await Promise.all([first, second]);
+    await second;
     assert.equal(adapter.getResultCount(), 3);
     assert.equal(reads.filter((number) => number === 1).length, 1);
     assert.equal(adapter.isPending(), false);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test("replacing a document releases the old search before the page arrives and skips its text", async () => {
+  const { adapter, document } = makeView(["old"]);
+  const page = Promise.withResolvers();
+  let reads = 0;
+  document.getPage = () => page.promise;
+  try {
+    const obsolete = adapter.search({ findPattern: "old" });
+    adapter.setDocument(null);
+    await obsolete;
+    assert.equal(adapter.extractions.size, 0);
+    page.resolve({
+      getTextContent() {
+        reads++;
+        return { items: [] };
+      },
+    });
+    await new Promise(setImmediate);
+    assert.equal(reads, 0);
+    assert.equal(adapter.getResultCount(), 0);
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test("a reset between matching and publication cannot restore old highlights", async () => {
+  const { adapter } = makeView(["hit"]);
+  try {
+    await adapter.search({ findPattern: "hit" });
+    const painting = adapter.presentPage(0, adapter.generation);
+    queueMicrotask(() => adapter.deactivate());
+    await assert.rejects(painting, { name: "AbortError" });
+    assert.equal(adapter.presentedPages.size, 0);
+    assert.deepEqual(adapter.pageMatches, []);
+    assert.deepEqual(adapter.pageMatchesLength, []);
   } finally {
     adapter.dispose();
   }

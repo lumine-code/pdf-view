@@ -138,6 +138,36 @@ describe("PDF background and paper edges", () => {
     }
   });
 
+  it("releases a superseded reload while the tab is still hidden", async () => {
+    await mount();
+    await viewer.whenReady();
+    const original = viewer.pdfDocument;
+    viewer.element.style.display = "none";
+    try {
+      const first = viewer.reload();
+      await conditionPromise(
+        () => viewer.layoutWaiters.size === 1,
+        "first hidden layout wait",
+        15000,
+      );
+      const latest = viewer.reload();
+      await first;
+      await conditionPromise(
+        () => viewer.layoutWaiters.size === 1,
+        "only the current layout wait",
+        15000,
+      );
+      assert.equal(viewer.pdfDocument, original);
+      viewer.element.style.display = "";
+      viewer.layoutChanged();
+      await latest;
+      assert.notEqual(viewer.pdfDocument, original);
+      assert.equal(viewer.layoutWaiters.size, 0);
+    } finally {
+      viewer.element.style.display = "";
+    }
+  });
+
   it("releases hidden anchors and restores the current page when its pane returns", async () => {
     await mount(1000, 800, 12);
     await viewer.whenReady();
