@@ -335,10 +335,7 @@ describe("Native PDF pending pane item reuse", () => {
       assert.equal(lumine.workspace.getPaneItemForURI(file + "#page=2"), viewer);
       const later = viewer.setFile(file, "#page=3");
       await Promise.all([earlier, later]);
-      assert.deepEqual(
-        apply.mock.calls.map((call) => call.arguments),
-        [["#page=3"]],
-      );
+      assert.deepEqual(globalThis.callArgs(apply), [["#page=3"]]);
       assert.equal(viewer.getCurrentPage(), 3);
       assert.equal(lumine.workspace.getPaneItemForURI(file + "#page=2"), undefined);
       assert.equal(lumine.workspace.getPaneItemForURI(file + "#page=3"), viewer);
@@ -346,14 +343,11 @@ describe("Native PDF pending pane item reuse", () => {
       viewer.setPath(moved);
       assert.equal(lumine.workspace.getPaneItemForURI(file + "#page=3"), undefined);
       assert.equal(lumine.workspace.getPaneItemForURI(moved + "#page=3"), viewer);
-      assert.deepEqual(
-        changed.mock.calls.map((call) => call.arguments),
-        [
-          [{ oldURI: file, newURI: file + "#page=2" }],
-          [{ oldURI: file + "#page=2", newURI: file + "#page=3" }],
-          [{ oldURI: file + "#page=3", newURI: moved + "#page=3" }],
-        ],
-      );
+      assert.deepEqual(globalThis.callArgs(changed), [
+        [{ oldURI: file, newURI: file + "#page=2" }],
+        [{ oldURI: file + "#page=2", newURI: file + "#page=3" }],
+        [{ oldURI: file + "#page=3", newURI: moved + "#page=3" }],
+      ]);
     },
   );
 

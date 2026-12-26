@@ -81,10 +81,7 @@ describe("PDF text layers during rapid scrolling", () => {
       queue.didScroll(32);
       queue.prepare(pages[1]);
       queue.prepare(pages[2]);
-      assert.deepEqual(
-        getPage.mock.calls.map((call) => call.arguments),
-        [[3]],
-      );
+      assert.deepEqual(globalThis.callArgs(getPage), [[3]]);
       pending.reject(new Error("Page not available"));
       await window.flushMicrotasks();
       getPage.mock.mockImplementation(async () => ({}));
@@ -92,10 +89,7 @@ describe("PDF text layers during rapid scrolling", () => {
       queue.didScroll(48);
       queue.prepare(pages[0]);
       queue.prepare(pages[1]);
-      assert.deepEqual(
-        getPage.mock.calls.map((call) => call.arguments),
-        [[3], [1]],
-      );
+      assert.deepEqual(globalThis.callArgs(getPage), [[3], [1]]);
       assert.equal(pages[0].pdfPage, undefined);
     } finally {
       queue.reset();

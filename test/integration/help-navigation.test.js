@@ -399,10 +399,7 @@ describe("PDF help navigation integration", () => {
         destinationMode: "page",
       });
       await conditionPromise(
-        () =>
-          prototype.getDestination.mock.calls
-            .map((call) => call.arguments)
-            .some(([name]) => name === "delayed"),
+        () => globalThis.callArgs(prototype.getDestination).some(([name]) => name === "delayed"),
         "obsolete help destination lookup",
         5000,
       );
@@ -460,7 +457,7 @@ describe("PDF help navigation integration", () => {
         destinationMode: "page",
       });
       await conditionPromise(
-        () => lookup.mock.calls.map((call) => call.arguments).some(([name]) => name === "delayed"),
+        () => globalThis.callArgs(lookup).some(([name]) => name === "delayed"),
         "delayed same-file help destination",
         5000,
       );
@@ -694,7 +691,7 @@ describe("PDF help navigation integration", () => {
       });
       const result = operation.catch((error) => error);
       await conditionPromise(
-        () => lookup.mock.calls.map((call) => call.arguments).some(([name]) => name === "delayed"),
+        () => globalThis.callArgs(lookup).some(([name]) => name === "delayed"),
         "abortable help destination lookup",
         5000,
       );

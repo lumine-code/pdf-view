@@ -188,7 +188,7 @@ describe("PDF scrolling", () => {
     arrow(viewer.viewport, "down");
     for (let i = 0; i < 3; i++) arrow(viewer.viewport, "right");
     assert.deepEqual(
-      run.mock.calls.map((call) => call.arguments).map(([, action]) => action),
+      globalThis.callArgs(run).map(([, action]) => action),
       ["scroll-down", "scroll-right", "scroll-right", "scroll-right"],
     );
     assert.equal(viewer.viewport.scrollTop, 200);

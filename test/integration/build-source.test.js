@@ -140,10 +140,7 @@ describe("PDF source builds through registered compiler providers", () => {
         lumine.keymaps.constructor.buildKeydownEvent("f12", { target }),
       );
       await action.mock.calls.at(-1).result;
-      assert.deepEqual(
-        selected.build.mock.calls.map((call) => call.arguments),
-        [[expected]],
-      );
+      assert.deepEqual(globalThis.callArgs(selected.build), [[expected]]);
       assert.ok(selected.resolveSource.mock.callCount() > 0);
       assert.ok(other.resolveSource.mock.callCount() > 0);
       assert.equal(lumine.commands.canDispatch(target, "pdf-view:compile"), false);
@@ -360,10 +357,7 @@ describe("PDF source builds through registered compiler providers", () => {
       assert.equal(payload[action].mock.callCount(), 0);
       release(sourcePath);
       await pending;
-      assert.deepEqual(
-        payload[action].mock.calls.map((call) => call.arguments),
-        [[sourcePath]],
-      );
+      assert.deepEqual(globalThis.callArgs(payload[action]), [[sourcePath]]);
     });
   }
 
@@ -389,10 +383,7 @@ describe("PDF source builds through registered compiler providers", () => {
     payload.changed(output);
     release(oldSource);
     await pending;
-    assert.deepEqual(
-      payload.build.mock.calls.map((call) => call.arguments),
-      [[newSource]],
-    );
+    assert.deepEqual(globalThis.callArgs(payload.build), [[newSource]]);
   });
 
   it(

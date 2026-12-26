@@ -27,10 +27,7 @@ describe("PDF password input ownership", () => {
     assert.equal(lumine.textEditors.getEditors().length, baseline + 1);
     lumine.commands.dispatch(editor.getElement(), "core:confirm");
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    assert.deepEqual(
-      reply.mock.calls.map((call) => call.arguments),
-      [["document secret"]],
-    );
+    assert.deepEqual(globalThis.callArgs(reply), [["document secret"]]);
     assert.equal(viewer.passwordElement, null);
     assert.equal(editor.isDestroyed(), true);
     assert.equal(lumine.textEditors.getEditors().length, baseline);

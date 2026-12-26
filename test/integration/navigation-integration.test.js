@@ -291,17 +291,13 @@ describe("PDF navigation-panel service integration", () => {
             service.getEditor() === viewer &&
             service.getFlattenHeaders().length === 96 &&
             service.getFlattenHeaders().every((header) => header.badge !== null) &&
-            update.mock.calls
-              .map((call) => call.arguments)
-              .some(([, options]) => options?.loading === false),
+            globalThis.callArgs(update).some(([, options]) => options?.loading === false),
           "fully restored PDF outline",
           15000,
         );
         for (let frame = 0; frame < 2; frame++)
           await new Promise((resolve) => requestAnimationFrame(resolve));
-        const snapshots = update.mock.calls
-          .map((call) => call.arguments)
-          .map(([, options]) => options);
+        const snapshots = globalThis.callArgs(update).map(([, options]) => options);
         assert.equal(
           snapshots.some((options) => options.loading === true),
           false,
