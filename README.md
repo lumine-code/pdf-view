@@ -97,7 +97,7 @@ Run `node scripts/preview.js "C:/path/to/document.pdf"` to open an isolated prev
 
 ## Performance
 
-Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js test/integration/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
+Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js benchmark/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
 
 ## Contributing
 

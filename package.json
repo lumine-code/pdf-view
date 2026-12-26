@@ -38,6 +38,7 @@
     "sofistik-tools"
   ],
   "files": [
+    "benchmark",
     "docs",
     "keymaps",
     "lib",

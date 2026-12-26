@@ -48,7 +48,7 @@ module.exports = [
     },
   },
   {
-    files: ["test/integration/**"],
+    files: ["test/integration/**", "benchmark/**"],
     languageOptions: {
       globals: { conditionPromise: "readonly", flushMicrotasks: "readonly" },
     },
