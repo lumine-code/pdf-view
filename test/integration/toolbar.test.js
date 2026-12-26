@@ -1,18 +1,23 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose, assertCalledWith } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF viewing controls", () => {
+  let mock;
   let main, viewer, directory;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    mock = t.mock;
+
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-controls-"));
     const pack = await lumine.packages.activatePackage("pdf-view");
     main = pack.mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -57,12 +62,12 @@ describe("PDF viewing controls", () => {
   function openZoomMenu(target = viewer.toolbar.scaleField) {
     const event = new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true });
     target.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
+    assert.equal(event.defaultPrevented, true);
   }
 
   function setMotion(reduced) {
     const native = window.matchMedia.bind(window);
-    spyOn(window, "matchMedia").and.callFake((query) =>
+    mock.method(window, "matchMedia", (query) =>
       query === "(prefers-reduced-motion: reduce)" ? { matches: reduced } : native(query),
     );
   }
@@ -72,31 +77,31 @@ describe("PDF viewing controls", () => {
     viewer.setScale(1.5);
     const input = viewer.element.querySelector(".pdf-view-page-input");
     input.focus();
-    const copy = spyOn(viewer, "copyText").and.callThrough();
+    const copy = mock.method(viewer, "copyText");
 
     // Synthetic keydown cannot insert trusted browser text. Check that the
     // real keymap leaves insertion native, then supply the resulting input.
-    expect(keymapEvent(input, "7").defaultPrevented).toBe(false);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.5, 3);
+    assert.equal(keymapEvent(input, "7").defaultPrevented, false);
+    assertClose(viewer.pdfViewer.currentScale, 1.5, 3);
     input.value = "7";
     input.dispatchEvent(
       new InputEvent("input", { bubbles: true, inputType: "insertText", data: "7" }),
     );
     const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
-    expect(keymapEvent(input, "c", modifier).defaultPrevented).toBe(false);
-    expect(copy).not.toHaveBeenCalled();
-    expect(viewer.getCurrentPage()).toBe(1);
+    assert.equal(keymapEvent(input, "c", modifier).defaultPrevented, false);
+    assert.equal(copy.mock.callCount(), 0);
+    assert.equal(viewer.getCurrentPage(), 1);
 
-    expect(inputKey(input, "Enter").defaultPrevented).toBe(true);
-    expect(viewer.getCurrentPage()).toBe(7);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(inputKey(input, "Enter").defaultPrevented, true);
+    assert.equal(viewer.getCurrentPage(), 7);
+    assert.equal(document.activeElement, viewer.viewport);
 
     input.focus();
     input.value = "8";
-    expect(inputKey(input, "Escape").defaultPrevented).toBe(true);
-    expect(input.value).toBe("7");
-    expect(viewer.getCurrentPage()).toBe(7);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(inputKey(input, "Escape").defaultPrevented, true);
+    assert.equal(input.value, "7");
+    assert.equal(viewer.getCurrentPage(), 7);
+    assert.equal(document.activeElement, viewer.viewport);
   });
 
   it("selects the zoom percentage on left-click and commits valid percentages with Enter", async () => {
@@ -106,17 +111,17 @@ describe("PDF viewing controls", () => {
     viewer.focus();
     const { scaleField, scaleInput } = viewer.toolbar;
     scaleField.click();
-    expect(document.activeElement).toBe(scaleInput);
-    expect(scaleInput.selectionStart).toBe(0);
-    expect(scaleInput.selectionEnd).toBe(scaleInput.value.length);
-    expect(viewer.pdfViewer.currentScale).toBe(1);
-    expect(viewer.zoomMode).toBeNull();
+    assert.equal(document.activeElement, scaleInput);
+    assert.equal(scaleInput.selectionStart, 0);
+    assert.equal(scaleInput.selectionEnd, scaleInput.value.length);
+    assert.equal(viewer.pdfViewer.currentScale, 1);
+    assert.equal(viewer.zoomMode, null);
 
     const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
-    expect(keymapEvent(scaleInput, "0").defaultPrevented).toBe(false);
-    expect(keymapEvent(scaleInput, "left").defaultPrevented).toBe(false);
-    expect(keymapEvent(scaleInput, "c", modifier).defaultPrevented).toBe(false);
-    expect(viewer.pdfViewer.currentScale).toBe(1);
+    assert.equal(keymapEvent(scaleInput, "0").defaultPrevented, false);
+    assert.equal(keymapEvent(scaleInput, "left").defaultPrevented, false);
+    assert.equal(keymapEvent(scaleInput, "c", modifier).defaultPrevented, false);
+    assert.equal(viewer.pdfViewer.currentScale, 1);
 
     for (const [entered, scale, displayed] of [
       ["125", 1.25, "125%"],
@@ -125,32 +130,32 @@ describe("PDF viewing controls", () => {
     ]) {
       scaleInput.focus();
       scaleInput.value = entered;
-      expect(inputKey(scaleInput, "Enter").defaultPrevented).toBe(true);
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(scale, 8);
-      expect(scaleInput.value).toBe(displayed);
-      expect(document.activeElement).toBe(viewer.viewport);
+      assert.equal(inputKey(scaleInput, "Enter").defaultPrevented, true);
+      assertClose(viewer.pdfViewer.currentScale, scale, 8);
+      assert.equal(scaleInput.value, displayed);
+      assert.equal(document.activeElement, viewer.viewport);
     }
 
     viewer.setScale(1.23456);
-    expect(scaleInput.value).toBe("123%");
+    assert.equal(scaleInput.value, "123%");
     scaleInput.focus();
-    expect(inputKey(scaleInput, "Enter").defaultPrevented).toBe(true);
-    expect(viewer.pdfViewer.currentScale).toBe(1.23456);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(inputKey(scaleInput, "Enter").defaultPrevented, true);
+    assert.equal(viewer.pdfViewer.currentScale, 1.23456);
+    assert.equal(document.activeElement, viewer.viewport);
 
     viewer.element.style.width = "701px";
     for (const preset of ["auto-width", "page-width", "page-fit", "page-height"]) {
       await viewer.setScale(preset);
       const { scale, scaleValue } = viewer.getViewState();
-      expect(scaleValue).toBe(preset);
-      expect(Number.parseFloat(scaleInput.value) / 100).not.toBeCloseTo(scale, 8);
+      assert.equal(scaleValue, preset);
+      assertClose(Number.parseFloat(scaleInput.value) / 100, scale, 8, false);
 
       scaleField.click();
-      expect(document.activeElement).toBe(scaleInput);
-      expect(inputKey(scaleInput, "Enter").defaultPrevented).toBe(true);
-      expect(viewer.getViewState().scaleValue).toBe(String(scale));
-      expect(viewer.pdfViewer.currentScale).toBe(scale);
-      expect(document.activeElement).toBe(viewer.viewport);
+      assert.equal(document.activeElement, scaleInput);
+      assert.equal(inputKey(scaleInput, "Enter").defaultPrevented, true);
+      assert.equal(viewer.getViewState().scaleValue, String(scale));
+      assert.equal(viewer.pdfViewer.currentScale, scale);
+      assert.equal(document.activeElement, viewer.viewport);
     }
   });
 
@@ -162,28 +167,28 @@ describe("PDF viewing controls", () => {
     for (const entered of ["125% extra", "1001%", "0%", ""]) {
       scaleInput.focus();
       scaleInput.value = entered;
-      expect(inputKey(scaleInput, "Enter").defaultPrevented).toBe(true);
-      expect(viewer.pdfViewer.currentScale).toBe(1.25);
-      expect(scaleInput.value).toBe("125%");
-      expect(document.activeElement).toBe(viewer.viewport);
+      assert.equal(inputKey(scaleInput, "Enter").defaultPrevented, true);
+      assert.equal(viewer.pdfViewer.currentScale, 1.25);
+      assert.equal(scaleInput.value, "125%");
+      assert.equal(document.activeElement, viewer.viewport);
     }
 
     scaleInput.focus();
     scaleInput.value = "200";
-    expect(inputKey(scaleInput, "Escape").defaultPrevented).toBe(true);
-    expect(scaleInput.value).toBe("125%");
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(inputKey(scaleInput, "Escape").defaultPrevented, true);
+    assert.equal(scaleInput.value, "125%");
+    assert.equal(document.activeElement, viewer.viewport);
 
     const outside = document.createElement("input");
-    jasmine.attachToDOM(outside);
+    window.attachToDOM(outside);
     scaleInput.focus();
     scaleInput.value = "200";
     viewer.setScale(1.5);
-    expect(scaleInput.value).toBe("200");
+    assert.equal(scaleInput.value, "200");
     outside.focus();
-    expect(viewer.pdfViewer.currentScale).toBe(1.5);
-    expect(scaleInput.value).toBe("150%");
-    expect(document.activeElement).toBe(outside);
+    assert.equal(viewer.pdfViewer.currentScale, 1.5);
+    assert.equal(scaleInput.value, "150%");
+    assert.equal(document.activeElement, outside);
   });
 
   it("uses middle-click on the zoom field and its input to activate automatic zoom", async () => {
@@ -197,14 +202,14 @@ describe("PDF viewing controls", () => {
       viewer.setScale(1.5);
       const down = new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true });
       target.dispatchEvent(down);
-      expect(down.defaultPrevented).toBe(true);
+      assert.equal(down.defaultPrevented, true);
 
       const click = new MouseEvent(type, { button: 1, bubbles: true, cancelable: true });
       target.dispatchEvent(click);
-      expect(click.defaultPrevented).toBe(true);
-      expect(viewer.zoomMode).toBe("auto-width");
-      expect(scaleInput.value).toBe("100%");
-      expect(document.activeElement).toBe(viewer.viewport);
+      assert.equal(click.defaultPrevented, true);
+      assert.equal(viewer.zoomMode, "auto-width");
+      assert.equal(scaleInput.value, "100%");
+      assert.equal(document.activeElement, viewer.viewport);
     }
   });
 
@@ -230,7 +235,7 @@ describe("PDF viewing controls", () => {
       page.div.offsetTop + page.div.offsetHeight * 0.85 - viewport.clientHeight / 2;
     viewport.scrollLeft += horizontalOffset() + 80;
     viewer.pdfViewer.update();
-    expect(Math.abs(horizontalOffset())).toBeGreaterThan(70);
+    assert.ok(Math.abs(horizontalOffset()) > 70);
 
     const pdfYAtMidpoint = () => {
       const { top, height } = page.div.getBoundingClientRect();
@@ -252,55 +257,55 @@ describe("PDF viewing controls", () => {
       () => viewer.zoomMode === "auto-width" && viewer.pdfViewer.currentScale < 1,
       "automatic width fitting from the zoom field",
     );
-    expect(Math.abs(horizontalOffset())).toBeLessThan(1);
-    expect(Math.abs(pdfYAtMidpoint() - pdfY)).toBeLessThan(2);
+    assert.ok(Math.abs(horizontalOffset()) < 1);
+    assert.ok(Math.abs(pdfYAtMidpoint() - pdfY) < 2);
 
     const { scale } = viewer.getViewState();
     viewer.setScale(scale);
     viewport.scrollLeft += horizontalOffset() + 80;
-    expect(Math.abs(horizontalOffset())).toBeGreaterThan(70);
+    assert.ok(Math.abs(horizontalOffset()) > 70);
     const { scrollTop } = viewport;
     middleClick();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
-    expect(Math.abs(horizontalOffset())).toBeLessThan(1);
-    expect(viewport.scrollTop).toBe(scrollTop);
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
+    assert.equal(viewer.pdfViewer.currentScale, scale);
+    assert.ok(Math.abs(horizontalOffset()) < 1);
+    assert.equal(viewport.scrollTop, scrollTop);
 
     const scrollLeft = viewport.scrollLeft;
-    const zoom = spyOn(viewer.zoomAnimation, "to").and.callThrough();
-    const scroll = spyOn(viewer.scrollAnimation, "by").and.callThrough();
+    const zoom = mock.method(viewer.zoomAnimation, "to");
+    const scroll = mock.method(viewer.scrollAnimation, "by");
     middleClick();
-    expect(viewer.zoomMode).toBe("auto-width");
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
-    expect(viewport.scrollLeft).toBe(scrollLeft);
-    expect(viewport.scrollTop).toBe(scrollTop);
-    expect(zoom).not.toHaveBeenCalled();
-    expect(scroll).not.toHaveBeenCalled();
+    assert.equal(viewer.zoomMode, "auto-width");
+    assert.equal(viewer.pdfViewer.currentScale, scale);
+    assert.equal(viewport.scrollLeft, scrollLeft);
+    assert.equal(viewport.scrollTop, scrollTop);
+    assert.equal(zoom.mock.callCount(), 0);
+    assert.equal(scroll.mock.callCount(), 0);
   });
 
   it("uses the image-editor keyboard conventions on the PDF surface", async () => {
     await open(3);
     viewer.focus();
     keymapEvent(viewer.viewport, "end");
-    expect(viewer.getCurrentPage()).toBe(3);
+    assert.equal(viewer.getCurrentPage(), 3);
     keymapEvent(viewer.viewport, "home");
-    expect(viewer.getCurrentPage()).toBe(1);
+    assert.equal(viewer.getCurrentPage(), 1);
     keymapEvent(viewer.viewport, "pagedown");
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
     keymapEvent(viewer.viewport, "pageup");
-    expect(viewer.getCurrentPage()).toBe(1);
+    assert.equal(viewer.getCurrentPage(), 1);
     keymapEvent(viewer.viewport, "0");
     await conditionPromise(
       () => Math.abs(viewer.pdfViewer.currentScale - 1) < 0.0001,
       "actual size zoom",
       10000,
     );
-    expect(viewer.pdfViewer.currentScale).toBe(1);
+    assert.equal(viewer.pdfViewer.currentScale, 1);
     keymapEvent(viewer.viewport, "]");
-    expect(viewer.pdfViewer.pagesRotation).toBe(90);
+    assert.equal(viewer.pdfViewer.pagesRotation, 90);
     keymapEvent(viewer.viewport, "[");
-    expect(viewer.pdfViewer.pagesRotation).toBe(0);
+    assert.equal(viewer.pdfViewer.pagesRotation, 0);
   });
 
   it("uses a for automatic zoom and distinct theme backgrounds for adaptive modes", async () => {
@@ -311,31 +316,31 @@ describe("PDF viewing controls", () => {
     viewer.element.style.setProperty("--button-background-color", "rgb(230, 230, 230)");
     viewer.setScale(1.25);
     const manual = getComputedStyle(field).backgroundColor;
-    expect(field.classList.contains("selected")).toBe(false);
+    assert.equal(field.classList.contains("selected"), false);
     keymapEvent(viewer.viewport, "a");
     await conditionPromise(() => viewer.zoomMode === "auto-width" && !viewer.zoomAnimation.active);
-    expect(field.classList.contains("selected")).toBe(true);
-    expect(field.dataset.zoomMode).toBe("auto-width");
+    assert.equal(field.classList.contains("selected"), true);
+    assert.equal(field.dataset.zoomMode, "auto-width");
     keymapEvent(viewer.viewport, "f");
     await conditionPromise(
       () => viewer.getViewState().scaleValue === "page-fit" && !viewer.zoomAnimation.active,
     );
     const fit = getComputedStyle(field).backgroundColor;
-    expect(field.dataset.zoomMode).toBe("page-fit");
-    expect(field.classList.contains("selected")).toBe(false);
+    assert.equal(field.dataset.zoomMode, "page-fit");
+    assert.equal(field.classList.contains("selected"), false);
     keymapEvent(viewer.viewport, "w");
     await conditionPromise(
       () => viewer.getViewState().scaleValue === "page-width" && !viewer.zoomAnimation.active,
     );
     const width = getComputedStyle(field).backgroundColor;
-    expect(field.dataset.zoomMode).toBe("page-width");
-    expect(fit).not.toBe(width);
-    expect(fit).not.toBe(manual);
-    expect(width).not.toBe(manual);
+    assert.equal(field.dataset.zoomMode, "page-width");
+    assert.notEqual(fit, width);
+    assert.notEqual(fit, manual);
+    assert.notEqual(width, manual);
     keymapEvent(viewer.viewport, "0");
     await conditionPromise(() => viewer.pdfViewer.currentScaleValue === "1");
-    expect(getComputedStyle(field).backgroundColor).toBe(manual);
-    expect(field.classList.contains("selected")).toBe(false);
+    assert.equal(getComputedStyle(field).backgroundColor, manual);
+    assert.equal(field.classList.contains("selected"), false);
   });
 
   it("pans real page content with the hand tool and zooms only on modified wheel events", async () => {
@@ -346,13 +351,13 @@ describe("PDF viewing controls", () => {
     const startLeft = viewer.viewport.scrollLeft;
     const startTop = viewer.viewport.scrollTop;
     keymapEvent(viewer.viewport, "h");
-    expect(viewer.getViewState().tool).toBe("hand");
+    assert.equal(viewer.getViewState().tool, "hand");
 
     // Chromium grants capture only for trusted active pointers. Keep that
     // browser boundary stubbed while exercising real listeners and scrolling.
-    spyOn(viewer.viewport, "setPointerCapture");
-    spyOn(viewer.viewport, "hasPointerCapture").and.returnValue(true);
-    const release = spyOn(viewer.viewport, "releasePointerCapture");
+    mock.method(viewer.viewport, "setPointerCapture", () => {});
+    mock.method(viewer.viewport, "hasPointerCapture", () => true);
+    const release = mock.method(viewer.viewport, "releasePointerCapture", () => {});
     viewer.viewport.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
@@ -371,17 +376,17 @@ describe("PDF viewing controls", () => {
         clientY: 250,
       }),
     );
-    expect(viewer.viewport.scrollLeft).toBe(startLeft + 40);
-    expect(viewer.viewport.scrollTop).toBe(startTop + 50);
-    expect(viewer.element.classList.contains("is-panning")).toBe(true);
+    assert.equal(viewer.viewport.scrollLeft, startLeft + 40);
+    assert.equal(viewer.viewport.scrollTop, startTop + 50);
+    assert.equal(viewer.element.classList.contains("is-panning"), true);
     viewer.viewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7 }));
-    expect(release).toHaveBeenCalledWith(7);
-    expect(viewer.element.classList.contains("is-panning")).toBe(false);
+    assertCalledWith(release, 7);
+    assert.equal(viewer.element.classList.contains("is-panning"), false);
 
     const plain = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
     viewer.viewport.dispatchEvent(plain);
-    expect(plain.defaultPrevented).toBe(false);
-    expect(viewer.pdfViewer.currentScale).toBe(2);
+    assert.equal(plain.defaultPrevented, false);
+    assert.equal(viewer.pdfViewer.currentScale, 2);
     const modified = new WheelEvent("wheel", {
       bubbles: true,
       cancelable: true,
@@ -389,11 +394,11 @@ describe("PDF viewing controls", () => {
       deltaY: -100,
     });
     viewer.viewport.dispatchEvent(modified);
-    expect(modified.defaultPrevented).toBe(true);
+    assert.equal(modified.defaultPrevented, true);
     await viewer.zoomAnimation.promise;
-    expect(viewer.pdfViewer.currentScale).toBeGreaterThan(2);
+    assert.ok(viewer.pdfViewer.currentScale > 2);
     keymapEvent(viewer.viewport, "s");
-    expect(viewer.getViewState().tool).toBe("select");
+    assert.equal(viewer.getViewState().tool, "select");
   });
 
   it("zooms smoothly with the wheel over the zoom field without scrolling or taking focus", async () => {
@@ -402,9 +407,9 @@ describe("PDF viewing controls", () => {
     viewer.setScale(1);
     viewer.viewport.scrollTop = 200;
     const outside = document.createElement("input");
-    jasmine.attachToDOM(outside);
+    window.attachToDOM(outside);
     outside.focus();
-    const bubbled = jasmine.createSpy("wheel outside the zoom field");
+    const bubbled = mock.fn();
     viewer.element.addEventListener("wheel", bubbled);
     const { scaleField, scaleInput } = viewer.toolbar;
     const wheel = (deltaY, options = {}, target = scaleField) => {
@@ -415,23 +420,23 @@ describe("PDF viewing controls", () => {
         ...options,
       });
       target.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
-      expect(document.activeElement).toBe(outside);
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(document.activeElement, outside);
       return viewer.zoomAnimation.promise;
     };
 
     wheel(-100);
-    expect(viewer.zoomAnimation.active).toBe(true);
+    assert.equal(viewer.zoomAnimation.active, true);
     const firstTarget = viewer.zoomAnimation.targetScale;
-    expect(firstTarget).toBeGreaterThan(1);
+    assert.ok(firstTarget > 1);
     wheel(-100, { ctrlKey: true }, scaleInput);
-    expect(viewer.zoomAnimation.targetScale).toBeGreaterThan(firstTarget);
+    assert.ok(viewer.zoomAnimation.targetScale > firstTarget);
     wheel(100, { altKey: true });
     await wheel(100, { metaKey: true });
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1, 8);
-    expect(viewer.viewport.scrollTop).toBeCloseTo(200, 0);
-    expect(bubbled).not.toHaveBeenCalled();
-    expect(viewer.getCurrentPage()).toBe(1);
+    assertClose(viewer.pdfViewer.currentScale, 1, 8);
+    assertClose(viewer.viewport.scrollTop, 200, 0);
+    assert.equal(bubbled.mock.callCount(), 0);
+    assert.equal(viewer.getCurrentPage(), 1);
     viewer.element.removeEventListener("wheel", bubbled);
   });
 
@@ -452,32 +457,32 @@ describe("PDF viewing controls", () => {
     viewer.setScale(1);
     wheel(-0.5);
     const fineTarget = viewer.zoomAnimation.targetScale;
-    expect(fineTarget).toBeGreaterThan(1);
-    expect(fineTarget).toBeLessThan(1.01);
+    assert.ok(fineTarget > 1);
+    assert.ok(fineTarget < 1.01);
     wheel(0.5);
     await viewer.zoomAnimation.promise;
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1, 8);
+    assertClose(viewer.pdfViewer.currentScale, 1, 8);
     wheel(-16);
     const pixelTarget = viewer.zoomAnimation.targetScale;
     viewer.setScale(1);
     wheel(-1, WheelEvent.DOM_DELTA_LINE);
-    expect(viewer.zoomAnimation.targetScale).toBeCloseTo(pixelTarget, 8);
+    assertClose(viewer.zoomAnimation.targetScale, pixelTarget, 8);
     viewer.setScale(1);
     wheel(-16 / viewer.viewport.clientHeight, WheelEvent.DOM_DELTA_PAGE);
-    expect(viewer.zoomAnimation.targetScale).toBeCloseTo(pixelTarget, 8);
+    assertClose(viewer.zoomAnimation.targetScale, pixelTarget, 8);
     await viewer.zoomAnimation.promise;
     const scale = viewer.pdfViewer.currentScale;
-    expect(wheel(0).defaultPrevented).toBe(false);
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
+    assert.equal(wheel(0).defaultPrevented, false);
+    assert.equal(viewer.pdfViewer.currentScale, scale);
     viewer.setScale(10);
-    expect(wheel(-100).defaultPrevented).toBe(true);
+    assert.equal(wheel(-100).defaultPrevented, true);
     await viewer.zoomAnimation.promise;
-    expect(viewer.pdfViewer.currentScale).toBe(10);
+    assert.equal(viewer.pdfViewer.currentScale, 10);
 
     await viewer.destroy();
-    const zoom = spyOn(viewer, "zoomBy");
-    expect(wheel(-100).defaultPrevented).toBe(false);
-    expect(zoom).not.toHaveBeenCalled();
+    const zoom = mock.method(viewer, "zoomBy", () => {});
+    assert.equal(wheel(-100).defaultPrevented, false);
+    assert.equal(zoom.mock.callCount(), 0);
   });
 
   it("applies wheel and shortcut zoom immediately when reduced motion is preferred", async () => {
@@ -485,34 +490,34 @@ describe("PDF viewing controls", () => {
     await open(3);
     viewer.setScale(1);
     const outside = document.createElement("input");
-    jasmine.attachToDOM(outside);
+    window.attachToDOM(outside);
     outside.focus();
-    const bubbled = jasmine.createSpy("wheel outside the zoom field");
+    const bubbled = mock.fn();
     viewer.element.addEventListener("wheel", bubbled);
     const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 });
     viewer.toolbar.scaleField.dispatchEvent(wheel);
-    expect(wheel.defaultPrevented).toBe(true);
-    expect(bubbled).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(outside);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(Math.exp(0.2), 8);
-    expect(viewer.toolbar.scaleInput.value).toBe("122%");
-    expect(viewer.zoomAnimation.active).toBe(false);
-    expect(viewer.zoomAnimation.frame).toBeNull();
-    expect(viewer.zoomAnimation.targetScale).toBeNull();
+    assert.equal(wheel.defaultPrevented, true);
+    assert.equal(bubbled.mock.callCount(), 0);
+    assert.equal(document.activeElement, outside);
+    assertClose(viewer.pdfViewer.currentScale, Math.exp(0.2), 8);
+    assert.equal(viewer.toolbar.scaleInput.value, "122%");
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(viewer.zoomAnimation.frame, null);
+    assert.equal(viewer.zoomAnimation.targetScale, null);
     viewer.element.removeEventListener("wheel", bubbled);
 
     viewer.setScale(1);
     viewer.focus();
     keymapEvent(viewer.viewport, "+");
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.1, 8);
+    assertClose(viewer.pdfViewer.currentScale, 1.1, 8);
     keymapEvent(viewer.viewport, "+");
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.21, 8);
+    assertClose(viewer.pdfViewer.currentScale, 1.21, 8);
     lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-next-level");
-    expect(viewer.pdfViewer.currentScale).toBe(1.25);
-    expect(viewer.toolbar.scaleInput.value).toBe("125%");
-    expect(viewer.zoomAnimation.active).toBe(false);
-    expect(viewer.zoomAnimation.frame).toBeNull();
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(viewer.pdfViewer.currentScale, 1.25);
+    assert.equal(viewer.toolbar.scaleInput.value, "125%");
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(viewer.zoomAnimation.frame, null);
+    assert.equal(document.activeElement, viewer.viewport);
   });
 
   it("navigates with the wheel anywhere on the page counter while preserving focus and page bounds", async () => {
@@ -520,39 +525,39 @@ describe("PDF viewing controls", () => {
     viewer.setScale(1);
     const { pageInput, pageCount } = viewer.toolbar;
     const field = pageInput.parentElement;
-    const bubbled = jasmine.createSpy("wheel outside the page counter");
+    const bubbled = mock.fn();
     viewer.element.addEventListener("wheel", bubbled);
     const wheel = (target, deltaY) => {
       const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
       target.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
-      expect(pageInput.value).toBe(String(viewer.getCurrentPage()));
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(pageInput.value, String(viewer.getCurrentPage()));
     };
     viewer.focus();
     wheel(pageCount, 100);
-    expect(viewer.getCurrentPage()).toBe(2);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(viewer.getCurrentPage(), 2);
+    assert.equal(document.activeElement, viewer.viewport);
     pageInput.focus();
     wheel(pageInput, 100);
-    expect(viewer.getCurrentPage()).toBe(3);
-    expect(document.activeElement).toBe(pageInput);
+    assert.equal(viewer.getCurrentPage(), 3);
+    assert.equal(document.activeElement, pageInput);
     wheel(field, 100);
-    expect(viewer.getCurrentPage()).toBe(3);
+    assert.equal(viewer.getCurrentPage(), 3);
     wheel(pageInput, -0.5);
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
     wheel(pageCount, -100);
     wheel(field, -100);
-    expect(viewer.getCurrentPage()).toBe(1);
-    expect(viewer.pdfViewer.currentScale).toBe(1);
-    expect(bubbled).not.toHaveBeenCalled();
+    assert.equal(viewer.getCurrentPage(), 1);
+    assert.equal(viewer.pdfViewer.currentScale, 1);
+    assert.equal(bubbled.mock.callCount(), 0);
     viewer.element.removeEventListener("wheel", bubbled);
 
     await viewer.destroy();
-    const navigate = spyOn(viewer, "goToPage");
+    const navigate = mock.method(viewer, "goToPage", () => {});
     const after = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
     pageInput.dispatchEvent(after);
-    expect(after.defaultPrevented).toBe(false);
-    expect(navigate).not.toHaveBeenCalled();
+    assert.equal(after.defaultPrevented, false);
+    assert.equal(navigate.mock.callCount(), 0);
   });
 
   it("merges PDF actions with the inherited split and close context actions", async () => {
@@ -560,17 +565,17 @@ describe("PDF viewing controls", () => {
     const page = viewer.pagesElement.querySelector(".page");
     const rows = lumine.contextMenu.templateForElement(page);
     const commands = rows.map((row) => row.command).filter(Boolean);
-    expect(rows.find((row) => row.command === "pdf-view:copy").label).toBe("Copy Text");
-    expect(commands).toContain("pdf-view:synctex");
-    expect(commands).not.toContain("pdf-view:fit-width");
-    expect(commands).not.toContain("pdf-view:fit-to-view");
-    expect(commands).toContain("pane:split-right-and-copy-active-item");
-    expect(commands.filter((command) => command === "pane:close").length).toBe(1);
-    expect(commands.at(-1)).toBe("pane:close");
-    expect(rows[0].type).not.toBe("separator");
-    expect(rows.at(-1).type).not.toBe("separator");
+    assert.equal(rows.find((row) => row.command === "pdf-view:copy").label, "Copy Text");
+    assert.ok(commands.includes("pdf-view:synctex"));
+    assert.ok(!commands.includes("pdf-view:fit-width"));
+    assert.ok(!commands.includes("pdf-view:fit-to-view"));
+    assert.ok(commands.includes("pane:split-right-and-copy-active-item"));
+    assert.equal(commands.filter((command) => command === "pane:close").length, 1);
+    assert.equal(commands.at(-1), "pane:close");
+    assert.notEqual(rows[0].type, "separator");
+    assert.notEqual(rows.at(-1).type, "separator");
     for (let index = 1; index < rows.length; index++) {
-      expect(rows[index].type === "separator" && rows[index - 1].type === "separator").toBe(false);
+      assert.equal(rows[index].type === "separator" && rows[index - 1].type === "separator", false);
     }
   });
 
@@ -581,18 +586,18 @@ describe("PDF viewing controls", () => {
     viewer.element.style.setProperty("--text-color", "rgb(20, 40, 60)");
     viewer.element.style.setProperty("--ui-border-radius", "6px");
     const firstBackground = getComputedStyle(group).backgroundColor;
-    expect(firstBackground).toBe("rgb(10, 20, 30)");
-    expect(getComputedStyle(group).opacity).toBe("1");
-    expect(getComputedStyle(viewer.viewport).position).toBe("absolute");
-    expect(getComputedStyle(viewer.toolbar.element).pointerEvents).toBe("none");
-    expect(getComputedStyle(group).pointerEvents).toBe("auto");
-    expect(getComputedStyle(group).borderTopLeftRadius).toBe("0px");
-    expect(getComputedStyle(group).borderBottomLeftRadius).toBe("6px");
-    expect(getComputedStyle(group).color).toBe("rgb(20, 40, 60)");
+    assert.equal(firstBackground, "rgb(10, 20, 30)");
+    assert.equal(getComputedStyle(group).opacity, "1");
+    assert.equal(getComputedStyle(viewer.viewport).position, "absolute");
+    assert.equal(getComputedStyle(viewer.toolbar.element).pointerEvents, "none");
+    assert.equal(getComputedStyle(group).pointerEvents, "auto");
+    assert.equal(getComputedStyle(group).borderTopLeftRadius, "0px");
+    assert.equal(getComputedStyle(group).borderBottomLeftRadius, "6px");
+    assert.equal(getComputedStyle(group).color, "rgb(20, 40, 60)");
     viewer.element.style.setProperty("--tool-panel-background-color", "rgb(80, 90, 100)");
-    expect(getComputedStyle(group).backgroundColor).toBe("rgb(80, 90, 100)");
-    expect(group.querySelectorAll("button.btn").length).toBeGreaterThan(5);
-    expect(viewer.element.querySelector("input[type=search], .pdf-view-outline")).toBeNull();
+    assert.equal(getComputedStyle(group).backgroundColor, "rgb(80, 90, 100)");
+    assert.ok(group.querySelectorAll("button.btn").length > 5);
+    assert.equal(viewer.element.querySelector("input[type=search], .pdf-view-outline"), null);
     const reference = document.createElement("div");
     reference.className = "btn-group";
     reference.style.cssText = "position:absolute;visibility:hidden";
@@ -614,11 +619,12 @@ describe("PDF viewing controls", () => {
         "fontSize",
         "backgroundColor",
       ])
-        expect(toolbar[property]).toBe(native[property]);
-      expect(toolbar.borderTopWidth).toBe("0px");
-      expect(toolbar.borderBottomWidth).toBe(native.borderBottomWidth);
+        assert.equal(toolbar[property], native[property]);
+      assert.equal(toolbar.borderTopWidth, "0px");
+      assert.equal(toolbar.borderBottomWidth, native.borderBottomWidth);
       reference.children[0].disabled = true;
-      expect(getComputedStyle(viewer.toolbar.buttons.get("first-page")).opacity).toBe(
+      assert.equal(
+        getComputedStyle(viewer.toolbar.buttons.get("first-page")).opacity,
         getComputedStyle(reference.children[0]).opacity,
       );
     } finally {
@@ -646,9 +652,9 @@ describe("PDF viewing controls", () => {
       viewer.element.style.setProperty("--ui-row-height", height);
       viewer.element.style.setProperty("--ui-control-height", height);
       const native = getComputedStyle(viewer.toolbar.buttons.get("zoom-in"));
-      expect(native.fontFamily).toBe(family);
-      expect(native.fontSize).toBe(size);
-      expect(native.fontVariantNumeric).toBe("tabular-nums");
+      assert.equal(native.fontFamily, family);
+      assert.equal(native.fontSize, size);
+      assert.equal(native.fontVariantNumeric, "tabular-nums");
       for (const element of elements) {
         const actual = getComputedStyle(element);
         for (const property of [
@@ -658,9 +664,7 @@ describe("PDF viewing controls", () => {
           "lineHeight",
           "fontVariantNumeric",
         ])
-          expect(actual[property])
-            .withContext(`${element.className}: ${property}`)
-            .toBe(native[property]);
+          assert.equal(actual[property], native[property], `${element.className}: ${property}`);
       }
     }
   });
@@ -676,15 +680,15 @@ describe("PDF viewing controls", () => {
     const controls = viewer.toolbar.element.getBoundingClientRect();
     const item = viewer.element.getBoundingClientRect();
     const group = viewer.toolbar.group.getBoundingClientRect();
-    expect(viewport.top).toBeCloseTo(item.top, 1);
-    expect(viewport.height).toBeCloseTo(item.height, 1);
-    expect(controls.top).toBeCloseTo(viewport.top, 1);
-    expect(group.width).toBeLessThan(viewport.width);
-    expect(page.left).toBeGreaterThanOrEqual(viewport.left - 1);
-    expect(page.right).toBeLessThanOrEqual(viewport.right + 1);
-    expect(page.top).toBeGreaterThanOrEqual(viewport.top - 1);
-    expect(page.bottom).toBeLessThanOrEqual(viewport.bottom + 1);
-    expect(page.top).toBeLessThan(controls.bottom);
+    assertClose(viewport.top, item.top, 1);
+    assertClose(viewport.height, item.height, 1);
+    assertClose(controls.top, viewport.top, 1);
+    assert.ok(group.width < viewport.width);
+    assert.ok(page.left >= viewport.left - 1);
+    assert.ok(page.right <= viewport.right + 1);
+    assert.ok(page.top >= viewport.top - 1);
+    assert.ok(page.bottom <= viewport.bottom + 1);
+    assert.ok(page.top < controls.bottom);
   });
 
   it("orders only the requested page and zoom controls", async () => {
@@ -692,7 +696,7 @@ describe("PDF viewing controls", () => {
     const order = [...viewer.toolbar.group.children].map((element) =>
       element.classList.contains("pdf-view-page-field") ? "page/pages" : element.dataset.action,
     );
-    expect(order).toEqual([
+    assert.deepEqual(order, [
       "first-page",
       "previous-page",
       "zoom-out",
@@ -702,10 +706,11 @@ describe("PDF viewing controls", () => {
       "next-page",
       "last-page",
     ]);
-    expect(
+    assert.equal(
       viewer.toolbar.group.querySelector(".pdf-view-zoom-menu-button, .pdf-view-zoom-chevron"),
-    ).toBeNull();
-    expect(getComputedStyle(viewer.toolbar.buttons.get("first-page")).cursor).toBe("default");
+      null,
+    );
+    assert.equal(getComputedStyle(viewer.toolbar.buttons.get("first-page")).cursor, "default");
   });
 
   it("shares one separator with the breadcrumb bar above the floating controls", async () => {
@@ -720,9 +725,9 @@ describe("PDF viewing controls", () => {
         10000,
       );
       const breadcrumbs = pane.querySelector(".breadcrumbs");
-      expect(getComputedStyle(breadcrumbs).borderBottomWidth).toBe("1px");
+      assert.equal(getComputedStyle(breadcrumbs).borderBottomWidth, "1px");
       for (const button of viewer.toolbar.group.querySelectorAll(".btn")) {
-        expect(getComputedStyle(button).borderTopWidth).toBe("0px");
+        assert.equal(getComputedStyle(button).borderTopWidth, "0px");
       }
     } finally {
       if (!wasActive) await lumine.packages.deactivatePackage("breadcrumbs");
@@ -732,67 +737,67 @@ describe("PDF viewing controls", () => {
   it("updates the zoom number immediately without animating the field text", async () => {
     await open(3);
     viewer.setScale(1.23456);
-    expect(viewer.toolbar.scaleInput.value).toBe("123%");
-    expect(viewer.pdfViewer.currentScale).toBe(1.23456);
+    assert.equal(viewer.toolbar.scaleInput.value, "123%");
+    assert.equal(viewer.pdfViewer.currentScale, 1.23456);
     viewer.setScale(1);
     viewer.toolbar.buttons.get("zoom-in").click();
-    expect(viewer.toolbar.scaleInput.value).toBe("110%");
+    assert.equal(viewer.toolbar.scaleInput.value, "110%");
     await new Promise((resolve) => requestAnimationFrame(resolve));
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(viewer.toolbar.scaleInput.value).toBe("110%");
+    assert.equal(viewer.toolbar.scaleInput.value, "110%");
     await viewer.zoomAnimation.promise;
-    expect(viewer.toolbar.scaleInput.value).toBe("110%");
+    assert.equal(viewer.toolbar.scaleInput.value, "110%");
     viewer.toolbar.buttons.get("zoom-out").click();
-    expect(viewer.toolbar.scaleInput.value).toBe("100%");
+    assert.equal(viewer.toolbar.scaleInput.value, "100%");
     await viewer.zoomAnimation.promise;
   });
 
   it("keeps ordinary zoom relative and steps preset commands through the menu levels", async () => {
     setMotion(false);
     await open(3);
-    const run = spyOn(main, "run").and.callThrough();
+    const run = mock.method(main, "run");
     const next = () => lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-next-level");
     const previous = () =>
       lumine.commands.dispatch(viewer.viewport, "pdf-view:zoom-previous-level");
     viewer.setScale(1);
     keymapEvent(viewer.viewport, "+");
-    expect(viewer.zoomAnimation.targetScale).toBeCloseTo(1.1, 8);
+    assertClose(viewer.zoomAnimation.targetScale, 1.1, 8);
     keymapEvent(viewer.viewport, "+");
-    expect(viewer.zoomAnimation.targetScale).toBeCloseTo(1.21, 8);
-    await run.calls.mostRecent().returnValue;
+    assertClose(viewer.zoomAnimation.targetScale, 1.21, 8);
+    await run.mock.calls.at(-1).result;
 
     viewer.setScale(1);
     next();
-    expect(viewer.zoomAnimation.targetScale).toBe(1.25);
+    assert.equal(viewer.zoomAnimation.targetScale, 1.25);
     next();
-    expect(viewer.zoomAnimation.targetScale).toBe(1.5);
+    assert.equal(viewer.zoomAnimation.targetScale, 1.5);
     previous();
-    expect(viewer.zoomAnimation.targetScale).toBe(1.25);
-    expect(viewer.toolbar.scaleInput.value).toBe("125%");
-    await run.calls.mostRecent().returnValue;
+    assert.equal(viewer.zoomAnimation.targetScale, 1.25);
+    assert.equal(viewer.toolbar.scaleInput.value, "125%");
+    await run.mock.calls.at(-1).result;
 
     viewer.setScale(0.73);
     next();
-    await run.calls.mostRecent().returnValue;
-    expect(viewer.pdfViewer.currentScale).toBe(0.75);
+    await run.mock.calls.at(-1).result;
+    assert.equal(viewer.pdfViewer.currentScale, 0.75);
     viewer.setScale(0.73);
     previous();
-    await run.calls.mostRecent().returnValue;
-    expect(viewer.pdfViewer.currentScale).toBe(0.5);
+    await run.mock.calls.at(-1).result;
+    assert.equal(viewer.pdfViewer.currentScale, 0.5);
     previous();
-    expect(viewer.pdfViewer.currentScale).toBe(0.5);
+    assert.equal(viewer.pdfViewer.currentScale, 0.5);
     viewer.setScale(4);
     next();
-    expect(viewer.pdfViewer.currentScale).toBe(4);
+    assert.equal(viewer.pdfViewer.currentScale, 4);
   });
 
   it("routes zoom shortcuts to the PDF or the window according to the modifier", async () => {
     setMotion(true);
     await open(3);
     const presentation = lumine.workspace.getWindowForElement(viewer.viewport);
-    const zoomIn = spyOn(presentation, "zoomIn");
-    const zoomOut = spyOn(presentation, "zoomOut");
-    const resetZoom = spyOn(presentation, "resetZoom");
+    const zoomIn = mock.method(presentation, "zoomIn", () => {});
+    const zoomOut = mock.method(presentation, "zoomOut", () => {});
+    const resetZoom = mock.method(presentation, "resetZoom", () => {});
     const modifier = process.platform === "darwin" ? { cmd: true } : { ctrl: true };
     const { pageInput, scaleInput } = viewer.toolbar;
 
@@ -806,45 +811,45 @@ describe("PDF viewing controls", () => {
     ]) {
       viewer.setScale(1.5);
       for (const field of [pageInput, scaleInput]) {
-        expect(keymapEvent(field, key).defaultPrevented).toBe(false);
+        assert.equal(keymapEvent(field, key).defaultPrevented, false);
       }
-      expect(viewer.pdfViewer.currentScale).toBe(1.5);
-      expect(keymapEvent(viewer.viewport, key).defaultPrevented).toBe(true);
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(scale, 8);
+      assert.equal(viewer.pdfViewer.currentScale, 1.5);
+      assert.equal(keymapEvent(viewer.viewport, key).defaultPrevented, true);
+      assertClose(viewer.pdfViewer.currentScale, scale, 8);
     }
-    expect(zoomIn).not.toHaveBeenCalled();
-    expect(zoomOut).not.toHaveBeenCalled();
-    expect(resetZoom).not.toHaveBeenCalled();
+    assert.equal(zoomIn.mock.callCount(), 0);
+    assert.equal(zoomOut.mock.callCount(), 0);
+    assert.equal(resetZoom.mock.callCount(), 0);
 
     viewer.setScale(1.5);
     for (const target of [viewer.viewport, pageInput, scaleInput]) {
       for (const key of ["+", "=", "-", "_", "0", "numpad0"]) {
-        expect(keymapEvent(target, key, modifier).defaultPrevented).toBe(true);
+        assert.equal(keymapEvent(target, key, modifier).defaultPrevented, true);
       }
     }
-    expect(zoomIn).toHaveBeenCalledTimes(6);
-    expect(zoomOut).toHaveBeenCalledTimes(6);
-    expect(resetZoom).toHaveBeenCalledTimes(6);
-    expect(viewer.pdfViewer.currentScale).toBe(1.5);
+    assert.equal(zoomIn.mock.callCount(), 6);
+    assert.equal(zoomOut.mock.callCount(), 6);
+    assert.equal(resetZoom.mock.callCount(), 6);
+    assert.equal(viewer.pdfViewer.currentScale, 1.5);
   });
 
   it("captures right-clicks on other controls without opening the document menu", async () => {
     await open(3);
     viewer.setScale(1);
-    const bubbled = jasmine.createSpy("document context menu");
+    const bubbled = mock.fn();
     viewer.element.addEventListener("contextmenu", bubbled);
     for (const button of viewer.toolbar.buttons.values()) {
       const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
       button.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
     }
-    expect(bubbled).not.toHaveBeenCalled();
-    expect(viewer.pdfViewer.currentScale).toBe(1);
-    expect(viewer.getCurrentPage()).toBe(1);
-    expect(viewer.toolbar.zoomMenu).toBeUndefined();
+    assert.equal(bubbled.mock.callCount(), 0);
+    assert.equal(viewer.pdfViewer.currentScale, 1);
+    assert.equal(viewer.getCurrentPage(), 1);
+    assert.equal(viewer.toolbar.zoomMenu, undefined);
     viewer.element.removeEventListener("contextmenu", bubbled);
     openZoomMenu();
-    expect(viewer.toolbar.zoomMenu).not.toBeNull();
+    assert.notEqual(viewer.toolbar.zoomMenu, null);
   });
 
   it("returns pointer focus to the document while preserving keyboard button focus", async () => {
@@ -853,19 +858,19 @@ describe("PDF viewing controls", () => {
     viewer.focus();
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
     button.dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true);
+    assert.equal(down.defaultPrevented, true);
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(document.activeElement, viewer.viewport);
     button.focus();
     button.click();
-    expect(document.activeElement).toBe(button);
+    assert.equal(document.activeElement, button);
     await viewer.zoomAnimation.promise;
   });
 
   for (const key of ["a", "f", "w", "0", "+", "-"]) {
     it(`keeps document focus when ${key} rebuilds a focused PDF text layer`, async () => {
       await open(3, undefined, { scaleValue: 1.25 });
-      const run = spyOn(main, "run").and.callThrough();
+      const run = mock.method(main, "run");
       await conditionPromise(
         () => viewer.pagesElement.querySelector(".textLayer span"),
         "focusable PDF text",
@@ -873,19 +878,19 @@ describe("PDF viewing controls", () => {
       );
       const layer = viewer.pagesElement.querySelector(".textLayer");
       layer.focus();
-      expect(document.activeElement).toBe(layer);
+      assert.equal(document.activeElement, layer);
       keymapEvent(layer, key);
-      expect(document.activeElement).toBe(viewer.viewport);
-      await run.calls.mostRecent().returnValue;
+      assert.equal(document.activeElement, viewer.viewport);
+      await run.mock.calls.at(-1).result;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      expect(document.activeElement).toBe(viewer.viewport);
-      expect(lumine.workspace.getActivePaneItem()).toBe(viewer);
+      assert.equal(document.activeElement, viewer.viewport);
+      assert.equal(lumine.workspace.getActivePaneItem(), viewer);
       const pending = viewer.setScale(1.5, { smooth: true });
       const other = document.createElement("input");
-      jasmine.attachToDOM(other);
+      window.attachToDOM(other);
       other.focus();
       await pending;
-      expect(document.activeElement).toBe(other);
+      assert.equal(document.activeElement, other);
     });
   }
 
@@ -893,25 +898,29 @@ describe("PDF viewing controls", () => {
     await open(3);
     viewer.setScale(1.25);
     openZoomMenu(viewer.toolbar.scaleInput);
-    expect(viewer.pdfViewer.currentScale).toBe(1.25);
-    expect(viewer.toolbar.scaleInput.getAttribute("aria-expanded")).toBe("true");
+    assert.equal(viewer.pdfViewer.currentScale, 1.25);
+    assert.equal(viewer.toolbar.scaleInput.getAttribute("aria-expanded"), "true");
     const menu = viewer.toolbar.zoomMenu;
-    expect(menu.element.classList.contains("pdf-view-zoom-menu")).toBe(true);
+    assert.equal(menu.element.classList.contains("pdf-view-zoom-menu"), true);
     const rows = [...menu.element.querySelectorAll('[role="menuitemradio"]')];
-    expect(rows.map((row) => row.querySelector(".menu-item-name").textContent.trim())).toEqual([
-      "Automatic Zoom",
-      "Fit to View",
-      "Fit Width",
-      "50%",
-      "75%",
-      "100%",
-      "125%",
-      "150%",
-      "200%",
-      "300%",
-      "400%",
-    ]);
-    expect(rows.find((row) => row.textContent.trim() === "125%").getAttribute("aria-checked")).toBe(
+    assert.deepEqual(
+      rows.map((row) => row.querySelector(".menu-item-name").textContent.trim()),
+      [
+        "Automatic Zoom",
+        "Fit to View",
+        "Fit Width",
+        "50%",
+        "75%",
+        "100%",
+        "125%",
+        "150%",
+        "200%",
+        "300%",
+        "400%",
+      ],
+    );
+    assert.equal(
+      rows.find((row) => row.textContent.trim() === "125%").getAttribute("aria-checked"),
       "true",
     );
     rows.find((row) => row.textContent.trim() === "150%").click();
@@ -921,16 +930,16 @@ describe("PDF viewing controls", () => {
       "preset zoom animation",
       10000,
     );
-    expect(viewer.pdfViewer.currentScale).toBe(1.5);
-    expect(viewer.getViewState().zoomMode).not.toBe("auto-width");
-    expect(viewer.toolbar.zoomMenu).toBeNull();
-    expect(viewer.toolbar.scaleInput.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(viewer.pdfViewer.currentScale, 1.5);
+    assert.notEqual(viewer.getViewState().zoomMode, "auto-width");
+    assert.equal(viewer.toolbar.zoomMenu, null);
+    assert.equal(viewer.toolbar.scaleInput.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, viewer.viewport);
     openZoomMenu();
     const hundred = [
       ...viewer.toolbar.zoomMenu.element.querySelectorAll('[role="menuitemradio"]'),
     ].find((row) => row.querySelector(".menu-item-name").textContent.trim() === "100%");
-    expect(hundred.querySelector(".menu-item-keystroke").textContent).toBe("0");
+    assert.equal(hundred.querySelector(".menu-item-keystroke").textContent, "0");
     hundred.click();
     await flushMicrotasks();
     await conditionPromise(
@@ -938,11 +947,12 @@ describe("PDF viewing controls", () => {
     );
     openZoomMenu();
     const checked = [...viewer.toolbar.zoomMenu.element.querySelectorAll('[aria-checked="true"]')];
-    expect(checked.map((row) => row.querySelector(".menu-item-name").textContent.trim())).toEqual([
-      "100%",
-    ]);
+    assert.deepEqual(
+      checked.map((row) => row.querySelector(".menu-item-name").textContent.trim()),
+      ["100%"],
+    );
     const pendingMenu = viewer.toolbar.zoomMenu;
     await viewer.destroy();
-    expect(pendingMenu.closed).toBe(true);
+    assert.equal(pendingMenu.closed, true);
   });
 });

@@ -650,3 +650,104 @@ test("does not infer a boundary from partial destinations or unavailable page ge
     subscription.dispose();
   }
 });
+
+test("publishes the original destinations and nested identities without inventing text rows", async (t) => {
+  const { item, updates, notifications, observe } = fixture([]);
+  const explicit = [2, { name: "Fit" }];
+  item.pdfDocument.getOutline = async () => [
+    { title: "Chapter", dest: "chapter", items: [{ title: "Repeated", dest: explicit }] },
+    { title: "Repeated", dest: explicit },
+  ];
+  item.pdfDocument.getDestination = async () => [0, { name: "Fit" }];
+  const subscription = observe();
+  t.after(() => subscription.dispose());
+  await until(() => notifications.at(-1)?.options.loading === false);
+  const headers = updates.at(-1);
+  assert.equal(headers[0].children[0].level, 2);
+  assert.notEqual(headers[0].children[0].id, headers[1].id);
+  assert.equal(headers[0].children[0].dest, explicit);
+  assert.equal(headers[0].dest, "chapter");
+  assert.deepEqual(headers[0].startPoint, { row: 0, column: 0 });
+  assert.equal(headers[0].children[0].badge, 3);
+  assert.doesNotThrow(() => JSON.stringify(headers));
+});
+
+test("ignores an old document's outline after replacement", async (t) => {
+  const { item, updates, notifications, observe } = fixture([]);
+  let resolveOld;
+  item.pdfDocument.getOutline = () =>
+    new Promise((resolve) => {
+      resolveOld = resolve;
+    });
+  const subscription = observe();
+  t.after(() => subscription.dispose());
+  item.pdfDocument = {
+    numPages: 1,
+    getOutline: async () => [{ title: "New", dest: [0, { name: "Fit" }] }],
+  };
+  item.emit("load");
+  await until(() => notifications.at(-1)?.options.loading === false);
+  resolveOld([{ title: "Stale", dest: [0, { name: "Fit" }] }]);
+  await immediate();
+  assert.equal(updates.at(-1)[0].text, "New");
+  assert.equal(
+    updates.some((headers) => headers[0]?.text === "Stale"),
+    false,
+  );
+});
+
+test("marks the current bookmark and its ancestors from the visible PDF coordinates", async (t) => {
+  const { item, updates, notifications, observe } = fixture([]);
+  item.location = { pageNumber: 1, left: 0, top: 550 };
+  item.pdfDocument.getOutline = async () => [
+    {
+      title: "Chapter",
+      dest: [0, { name: "Fit" }],
+      items: [
+        { title: "Earlier", dest: [0, { name: "XYZ" }, 0, 700, null] },
+        { title: "Later", dest: [0, { name: "XYZ" }, 0, 300, null] },
+      ],
+    },
+  ];
+  const subscription = observe();
+  t.after(() => subscription.dispose());
+  await until(() => notifications.at(-1)?.options.loading === false);
+  const chapter = updates.at(-1)[0];
+  assert.equal(chapter.stackCount, 1);
+  assert.equal(chapter.currentCount, 0);
+  assert.equal(chapter.children[0].currentCount, 1);
+  assert.equal(chapter.children[1].currentCount, 0);
+  item.emit("view", { location: { pageNumber: 1, left: 0, top: 200 } });
+  assert.equal(chapter.children[0].currentCount, 0);
+  assert.equal(chapter.children[1].currentCount, 1);
+});
+
+test("does not publish pending work after its observer is disposed", async () => {
+  const { item, updates, observe } = fixture([]);
+  let resolveOutline;
+  item.pdfDocument.getOutline = () =>
+    new Promise((resolve) => {
+      resolveOutline = resolve;
+    });
+  const subscription = observe();
+  subscription.dispose();
+  const previousUpdates = updates.length;
+  resolveOutline([{ title: "Too late", dest: [0, { name: "Fit" }] }]);
+  await immediate();
+  assert.equal(updates.length, previousUpdates);
+});
+
+test("keeps focus in navigation-panel when requested", async ({ mock }) => {
+  const { item } = fixture([]);
+  item.focus = mock.fn();
+  item.linkService = { goToDestination: mock.fn(async () => {}) };
+  const adapter = new NavigationAdapter(() => true);
+  await adapter.navigateTo(item, { dest: "chapter" }, { focus: false });
+  assert.deepEqual(
+    item.linkService.goToDestination.mock.calls.map((call) => call.arguments),
+    [["chapter"]],
+  );
+  assert.equal(item.focus.mock.callCount(), 0);
+  await adapter.navigateTo(item, { dest: "chapter" });
+  assert.equal(item.focus.mock.callCount(), 1);
+});

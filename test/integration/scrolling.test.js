@@ -1,14 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF scrolling", () => {
   let viewer, main, directory, scrollClock;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async ({ mock }) => {
+    window.attachToDOM(lumine.workspace.getElement());
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-scroll-"));
@@ -21,7 +23,7 @@ describe("PDF scrolling", () => {
     viewer.setScale(2);
     await frames();
     const native = viewer.element.ownerDocument.defaultView.matchMedia.bind(window);
-    spyOn(viewer.element.ownerDocument.defaultView, "matchMedia").and.callFake((query) =>
+    mock.method(viewer.element.ownerDocument.defaultView, "matchMedia", (query) =>
       query === "(prefers-reduced-motion: reduce)" ? { matches: false } : native(query),
     );
   });
@@ -52,7 +54,7 @@ describe("PDF scrolling", () => {
   function useScrollClock() {
     const animation = viewer.scrollAnimation;
     const ownerWindow = viewer.viewport.ownerDocument.defaultView;
-    expect(animation.window).toBe(ownerWindow);
+    assert.equal(animation.window, ownerWindow);
     let time = 0;
     let nextFrame = 0;
     const callbacks = new Map();
@@ -70,16 +72,16 @@ describe("PDF scrolling", () => {
     Object.defineProperty(animation, "window", { configurable: true, value: animationWindow });
     scrollClock = {
       frame(timestamp) {
-        expect(timestamp).toBeGreaterThanOrEqual(time);
+        assert.ok(timestamp >= time);
         time = timestamp;
-        expect(callbacks.size).toBe(1);
+        assert.equal(callbacks.size, 1);
         const [id, callback] = callbacks.entries().next().value;
         callbacks.delete(id);
         callback(timestamp);
       },
       restore() {
         animation.cancel();
-        expect(callbacks.size).toBe(0);
+        assert.equal(callbacks.size, 0);
         delete animation.window;
       },
     };
@@ -106,36 +108,38 @@ describe("PDF scrolling", () => {
       target.dispatchEvent(new KeyboardEvent("keyup", { key, code: key, bubbles: true }));
       return event;
     };
-    expect(page(port, "PageDown").defaultPrevented).toBeTrue();
-    expect(port.scrollTop).toBeNear(200 + height / 4);
+    assert.equal(page(port, "PageDown").defaultPrevented, true);
+    assert.ok(Math.abs(port.scrollTop - (200 + height / 4)) <= 1);
     const top = port.scrollTop;
     page(port, "PageUp", true);
-    expect(port.scrollTop).toBeNear(top - height / 16);
+    assert.ok(Math.abs(port.scrollTop - (top - height / 16)) <= 1);
     const precise = port.scrollTop;
     await lumine.commands.dispatch(port, "pdf-view:scroll-step-down-precisely");
-    expect(port.scrollTop).toBeNear(precise + height / 16);
-    expect(document.activeElement).toBe(port);
+    assert.ok(Math.abs(port.scrollTop - (precise + height / 16)) <= 1);
+    assert.equal(document.activeElement, port);
     const input = viewer.toolbar.pageInput;
     input.focus();
     const before = port.scrollTop;
-    expect(page(input, "PageDown", true).defaultPrevented).toBeFalse();
-    expect(port.scrollTop).toBe(before);
+    assert.equal(page(input, "PageDown", true).defaultPrevented, false);
+    assert.equal(port.scrollTop, before);
   });
 
-  it("keeps a held page shortcut linear, switches precision and stops on Alt release", () => {
+  it("keeps a held page shortcut linear, switches precision and stops on Alt release", ({
+    mock,
+  }) => {
     const port = viewer.viewport;
     // A focused annotation moves to the stable viewport when scrolling starts.
     const link = document.createElement("a");
     link.href = "#page=2";
     viewer.pagesElement.querySelector(".page").append(link);
     link.focus({ preventScroll: true });
-    expect(document.activeElement).toBe(link);
+    assert.equal(document.activeElement, link);
     const frames = [];
     const owner = port.ownerDocument.defaultView;
     const now = owner.performance.now();
-    spyOn(owner.performance, "now").and.returnValue(now);
-    spyOn(viewer.pageScroller.frame, "schedule").and.callFake((window, callback) => {
-      expect(window).toBe(owner);
+    mock.method(owner.performance, "now", () => now);
+    mock.method(viewer.pageScroller.frame, "schedule", (window, callback) => {
+      assert.equal(window, owner);
       frames.push(callback);
     });
     const send = (type, key, extra = {}) =>
@@ -152,57 +156,57 @@ describe("PDF scrolling", () => {
     port.scrollTop = 100;
     const height = port.clientHeight - lumine.scrollbars.getGeometry(port).scrollEndInset;
     send("keydown", "PageDown");
-    expect(document.activeElement).toBe(port);
+    assert.equal(document.activeElement, port);
     for (let i = 1; i <= 12; i++) frames.shift()(now + i * 25);
-    expect(port.scrollTop).toBeNear(100 + height / 2);
+    assert.ok(Math.abs(port.scrollTop - (100 + height / 2)) <= 1);
     send("keydown", "Shift", { shiftKey: true });
     send("keydown", "PageDown", { shiftKey: true, repeat: true });
     for (let i = 13; i <= 18; i++) frames.shift()(now + i * 25);
-    expect(port.scrollTop).toBeNear(100 + (height * 9) / 16);
+    assert.ok(Math.abs(port.scrollTop - (100 + (height * 9) / 16)) <= 1);
     const stopped = port.scrollTop;
     send("keyup", "Alt", { altKey: false, shiftKey: true });
     send("keydown", "PageDown", { altKey: false, shiftKey: true, repeat: true });
     frames.shift()(now + 500);
-    expect(port.scrollTop).toBe(stopped);
-    expect(frames.length).toBe(0);
+    assert.equal(port.scrollTop, stopped);
+    assert.equal(frames.length, 0);
     send("keyup", "PageDown", { altKey: false });
   });
 
-  it("animates both axes and accumulates held arrows through the public commands", async () => {
+  it("animates both axes and accumulates held arrows through the public commands", async ({
+    mock,
+  }) => {
     const commands = lumine.commands
       .findCommands({ target: viewer.viewport })
       .map(({ name }) => name);
     for (const direction of ["up", "down", "left", "right"])
-      expect(commands).toContain(`pdf-view:scroll-${direction}`);
+      assert.ok(commands.includes(`pdf-view:scroll-${direction}`));
     viewer.viewport.scrollTop = 200;
     viewer.viewport.scrollLeft = 150;
     viewer.focus();
     const clock = useScrollClock();
-    const run = spyOn(main, "run").and.callThrough();
+    const run = mock.method(main, "run");
     arrow(viewer.viewport, "down");
     for (let i = 0; i < 3; i++) arrow(viewer.viewport, "right");
-    expect(run.calls.allArgs().map(([, action]) => action)).toEqual([
-      "scroll-down",
-      "scroll-right",
-      "scroll-right",
-      "scroll-right",
-    ]);
-    expect(viewer.viewport.scrollTop).toBe(200);
-    expect(viewer.viewport.scrollLeft).toBe(150);
+    assert.deepEqual(
+      run.mock.calls.map((call) => call.arguments).map(([, action]) => action),
+      ["scroll-down", "scroll-right", "scroll-right", "scroll-right"],
+    );
+    assert.equal(viewer.viewport.scrollTop, 200);
+    assert.equal(viewer.viewport.scrollLeft, 150);
     const targetTop = viewer.scrollAnimation.targetTop;
     const targetLeft = viewer.scrollAnimation.targetLeft;
-    expect(targetTop).toBe(Math.round(200 + viewer.viewport.clientHeight / 10));
-    expect(targetLeft).toBe(150 + 3 * Math.round(viewer.viewport.clientWidth / 10));
+    assert.equal(targetTop, Math.round(200 + viewer.viewport.clientHeight / 10));
+    assert.equal(targetLeft, 150 + 3 * Math.round(viewer.viewport.clientWidth / 10));
     clock.frame(30);
-    expect(viewer.viewport.scrollTop).toBeGreaterThan(200);
-    expect(viewer.viewport.scrollTop).toBeLessThan(targetTop);
-    expect(viewer.viewport.scrollLeft).toBeGreaterThan(150);
-    expect(viewer.viewport.scrollLeft).toBeLessThan(targetLeft);
+    assert.ok(viewer.viewport.scrollTop > 200);
+    assert.ok(viewer.viewport.scrollTop < targetTop);
+    assert.ok(viewer.viewport.scrollLeft > 150);
+    assert.ok(viewer.viewport.scrollLeft < targetLeft);
     clock.frame(120);
     await viewer.scrollAnimation.promise;
-    expect(viewer.viewport.scrollTop).toBe(targetTop);
-    expect(viewer.viewport.scrollLeft).toBe(targetLeft);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(viewer.viewport.scrollTop, targetTop);
+    assert.equal(viewer.viewport.scrollLeft, targetLeft);
+    assert.equal(document.activeElement, viewer.viewport);
   });
 
   it("leaves arrows native while editing the page number", () => {
@@ -210,9 +214,9 @@ describe("PDF scrolling", () => {
     input.focus();
     const before = viewer.viewport.scrollTop;
     for (const key of ["up", "down", "left", "right"])
-      expect(arrow(input, key).defaultPrevented).toBe(false);
-    expect(viewer.scrollAnimation.active).toBe(false);
-    expect(viewer.viewport.scrollTop).toBe(before);
+      assert.equal(arrow(input, key).defaultPrevented, false);
+    assert.equal(viewer.scrollAnimation.active, false);
+    assert.equal(viewer.viewport.scrollTop, before);
   });
 
   it("keeps an accumulated arrow movement running across PDF page changes", async () => {
@@ -222,10 +226,10 @@ describe("PDF scrolling", () => {
     for (let i = 0; i < 24; i++) pending = viewer.executeCommand("scroll-down");
     const target = viewer.scrollAnimation.targetTop;
     await pending;
-    expect(viewer.viewport.scrollTop).toBe(target);
+    assert.equal(viewer.viewport.scrollTop, target);
     viewer.pdfViewer.update();
-    expect(viewer.getCurrentPage()).toBeGreaterThan(1);
-    expect(viewer.zoomMode).toBe("auto-width");
+    assert.ok(viewer.getCurrentPage() > 1);
+    assert.equal(viewer.zoomMode, "auto-width");
   });
 
   it("leaves adaptive zoom only when middle-button autoscroll moves the PDF horizontally", async () => {
@@ -236,7 +240,7 @@ describe("PDF scrolling", () => {
     const { viewport } = viewer;
     const { scale } = viewer.getViewState();
     const left = viewport.scrollLeft;
-    expect(viewport.scrollWidth - viewport.clientWidth - left).toBeGreaterThan(30);
+    assert.ok(viewport.scrollWidth - viewport.clientWidth - left > 30);
 
     const bounds = viewport.getBoundingClientRect();
     const origin = { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + 100 };
@@ -253,11 +257,12 @@ describe("PDF scrolling", () => {
       target.dispatchEvent(event);
       return event;
     };
-    expect(pointer(viewport, "pointerdown", { button: 1, buttons: 4 }).defaultPrevented).toBe(
+    assert.equal(
+      pointer(viewport, "pointerdown", { button: 1, buttons: 4 }).defaultPrevented,
       false,
     );
     pointer(viewport, "pointerup", { button: 1, buttons: 0 });
-    expect(viewer.getViewState().scaleValue).toBe("page-height");
+    assert.equal(viewer.getViewState().scaleValue, "page-height");
 
     // Synthetic pointers cannot start Chromium's autoscroll. Supply the
     // native offset changes after moving the pointer beyond the viewer.
@@ -265,17 +270,17 @@ describe("PDF scrolling", () => {
     pointer(outside, "pointermove", { clientY: origin.clientY + 90 });
     viewport.scrollTop = viewer.pdfViewer.getPageView(2).div.offsetTop;
     await conditionPromise(() => viewer.getCurrentPage() === 3);
-    expect(viewer.getViewState().scaleValue).toBe("page-height");
-    expect(viewport.scrollLeft).toBe(left);
+    assert.equal(viewer.getViewState().scaleValue, "page-height");
+    assert.equal(viewport.scrollLeft, left);
 
     pointer(outside, "pointermove", { clientX: bounds.right + 40 });
-    expect(viewer.getViewState().scaleValue).toBe("page-height");
+    assert.equal(viewer.getViewState().scaleValue, "page-height");
     const { scrollTop } = viewport;
     viewport.scrollLeft += 30;
     await conditionPromise(() => viewer.getViewState().scaleValue === String(scale));
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
-    expect(viewport.scrollLeft).toBe(left + 30);
-    expect(viewport.scrollTop).toBe(scrollTop);
+    assert.equal(viewer.pdfViewer.currentScale, scale);
+    assert.equal(viewport.scrollLeft, left + 30);
+    assert.equal(viewport.scrollTop, scrollTop);
   });
 
   it("stops old scrolling for manual input, zoom, explicit navigation and destruction", async () => {
@@ -285,39 +290,41 @@ describe("PDF scrolling", () => {
     const wheel = new WheelEvent("wheel", { deltaY: 40, cancelable: true });
     viewer.handleWheel(wheel);
     const stopped = viewer.viewport.scrollTop;
-    expect(wheel.defaultPrevented).toBe(false);
-    expect(viewer.scrollAnimation.active).toBe(false);
+    assert.equal(wheel.defaultPrevented, false);
+    assert.equal(viewer.scrollAnimation.active, false);
     await frames();
-    expect(viewer.viewport.scrollTop).toBe(stopped);
+    assert.equal(viewer.viewport.scrollTop, stopped);
     viewer.executeCommand("scroll-down");
     viewer.viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-    expect(viewer.scrollAnimation.active).toBe(false);
+    assert.equal(viewer.scrollAnimation.active, false);
     viewer.executeCommand("scroll-down");
     viewer.setScale(1.5);
-    expect(viewer.scrollAnimation.active).toBe(false);
+    assert.equal(viewer.scrollAnimation.active, false);
     viewer.executeCommand("scroll-down");
     viewer.goToPage(3);
-    expect(viewer.scrollAnimation.active).toBe(false);
-    expect(viewer.getCurrentPage()).toBe(3);
+    assert.equal(viewer.scrollAnimation.active, false);
+    assert.equal(viewer.getCurrentPage(), 3);
     const pending = viewer.executeCommand("scroll-down");
     await viewer.destroy();
     await pending;
-    expect(viewer.scrollAnimation.frame).toBeNull();
+    assert.equal(viewer.scrollAnimation.frame, null);
   });
 
   it("honors reduced motion and clamps at the scroll boundaries", async () => {
-    viewer.element.ownerDocument.defaultView.matchMedia.and.returnValue({ matches: true });
+    viewer.element.ownerDocument.defaultView.matchMedia.mock.mockImplementation(() => ({
+      matches: true,
+    }));
     viewer.viewport.scrollTop = 0;
     await viewer.executeCommand("scroll-up");
-    expect(viewer.viewport.scrollTop).toBe(0);
+    assert.equal(viewer.viewport.scrollTop, 0);
     await viewer.executeCommand("scroll-down");
-    expect(viewer.viewport.scrollTop).toBe(Math.round(viewer.viewport.clientHeight / 10));
+    assert.equal(viewer.viewport.scrollTop, Math.round(viewer.viewport.clientHeight / 10));
     viewer.viewport.scrollLeft = viewer.viewport.scrollWidth;
     const end = viewer.viewport.scrollLeft;
     await viewer.executeCommand("scroll-right");
-    expect(viewer.viewport.scrollLeft).toBe(end);
-    expect(viewer.scrollAnimation.active).toBe(false);
-    expect(viewer.scrollAnimation.frame).toBeNull();
+    assert.equal(viewer.viewport.scrollLeft, end);
+    assert.equal(viewer.scrollAnimation.active, false);
+    assert.equal(viewer.scrollAnimation.frame, null);
   });
 
   it("smoothly accumulates Alt wheel bursts on both axes without changing zoom or focus", async () => {
@@ -335,25 +342,27 @@ describe("PDF scrolling", () => {
         deltaY: 5,
       });
       viewer.viewport.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
     }
-    expect(viewer.viewport.scrollLeft).toBe(120);
-    expect(viewer.viewport.scrollTop).toBe(200);
-    expect(viewer.scrollAnimation.targetLeft).toBe(168);
-    expect(viewer.scrollAnimation.targetTop).toBe(320);
+    assert.equal(viewer.viewport.scrollLeft, 120);
+    assert.equal(viewer.viewport.scrollTop, 200);
+    assert.equal(viewer.scrollAnimation.targetLeft, 168);
+    assert.equal(viewer.scrollAnimation.targetTop, 320);
     clock.frame(30);
-    expect(viewer.viewport.scrollTop).toBeGreaterThan(200);
-    expect(viewer.viewport.scrollTop).toBeLessThan(320);
+    assert.ok(viewer.viewport.scrollTop > 200);
+    assert.ok(viewer.viewport.scrollTop < 320);
     clock.frame(120);
     await viewer.scrollAnimation.promise;
-    expect(viewer.viewport.scrollLeft).toBe(168);
-    expect(viewer.viewport.scrollTop).toBe(320);
-    expect(viewer.pdfViewer.currentScale).toBe(2);
-    expect(document.activeElement).toBe(viewer.toolbar.pageInput);
+    assert.equal(viewer.viewport.scrollLeft, 168);
+    assert.equal(viewer.viewport.scrollTop, 320);
+    assert.equal(viewer.pdfViewer.currentScale, 2);
+    assert.equal(document.activeElement, viewer.toolbar.pageInput);
   });
 
   it("normalizes line and page wheel distances and follows the platform's Shift axis convention", () => {
-    viewer.element.ownerDocument.defaultView.matchMedia.and.returnValue({ matches: true });
+    viewer.element.ownerDocument.defaultView.matchMedia.mock.mockImplementation(() => ({
+      matches: true,
+    }));
     for (const [deltaMode, multiplier, shiftKey] of [
       [1, 4, false],
       [2, 2, false],
@@ -379,10 +388,10 @@ describe("PDF scrolling", () => {
         deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? viewer.viewport.clientHeight : 1);
       if (shiftKey && process.platform !== "darwin") [left, top] = [top, left];
       viewer.viewport.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
-      expect(Math.abs(viewer.viewport.scrollLeft - (100 + left * multiplier))).toBeLessThan(1);
-      expect(Math.abs(viewer.viewport.scrollTop - (100 + top * multiplier))).toBeLessThan(1);
-      expect(viewer.scrollAnimation.active).toBe(false);
+      assert.equal(event.defaultPrevented, true);
+      assert.ok(Math.abs(viewer.viewport.scrollLeft - (100 + left * multiplier)) < 1);
+      assert.ok(Math.abs(viewer.viewport.scrollTop - (100 + top * multiplier)) < 1);
+      assert.equal(viewer.scrollAnimation.active, false);
     }
   });
 
@@ -399,15 +408,15 @@ describe("PDF scrolling", () => {
         deltaY,
       });
       viewer.viewport.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
     };
     wheel(20, 50);
     wheel(-5, -10);
-    expect(viewer.scrollAnimation.targetLeft).toBe(120);
-    expect(viewer.scrollAnimation.targetTop).toBe(320);
+    assert.equal(viewer.scrollAnimation.targetLeft, 120);
+    assert.equal(viewer.scrollAnimation.targetTop, 320);
     await viewer.scrollAnimation.promise;
-    expect(viewer.viewport.scrollLeft).toBe(120);
-    expect(viewer.viewport.scrollTop).toBe(320);
+    assert.equal(viewer.viewport.scrollLeft, 120);
+    assert.equal(viewer.viewport.scrollTop, 320);
 
     const maxLeft = viewer.viewport.scrollWidth - viewer.viewport.clientWidth;
     const maxTop = viewer.viewport.scrollHeight - viewer.viewport.clientHeight;
@@ -415,16 +424,18 @@ describe("PDF scrolling", () => {
     viewer.viewport.scrollTop = maxTop - 20;
     wheel(20, 50);
     wheel(20, 50);
-    expect(viewer.scrollAnimation.active).toBe(true);
-    expect(viewer.scrollAnimation.targetLeft).toBe(maxLeft);
-    expect(viewer.scrollAnimation.targetTop).toBe(maxTop);
+    assert.equal(viewer.scrollAnimation.active, true);
+    assert.equal(viewer.scrollAnimation.targetLeft, maxLeft);
+    assert.equal(viewer.scrollAnimation.targetTop, maxTop);
     await viewer.scrollAnimation.promise;
     // PDF.js can refine page layout during the animation. The final edge is
     // the live scroll limit, including a smaller limit clamped by Chromium.
-    expect(viewer.viewport.scrollLeft).toBe(
+    assert.equal(
+      viewer.viewport.scrollLeft,
       viewer.viewport.scrollWidth - viewer.viewport.clientWidth,
     );
-    expect(viewer.viewport.scrollTop).toBe(
+    assert.equal(
+      viewer.viewport.scrollTop,
       viewer.viewport.scrollHeight - viewer.viewport.clientHeight,
     );
   });
@@ -444,32 +455,32 @@ describe("PDF scrolling", () => {
         }),
       );
     }
-    expect(viewer.scrollAnimation.targetLeft).toBeCloseTo(24, 8);
-    expect(viewer.scrollAnimation.targetTop).toBeCloseTo(24, 8);
+    assertClose(viewer.scrollAnimation.targetLeft, 24, 8);
+    assertClose(viewer.scrollAnimation.targetTop, 24, 8);
     await viewer.scrollAnimation.promise;
-    expect(viewer.viewport.scrollLeft).toBe(24);
-    expect(viewer.viewport.scrollTop).toBe(24);
+    assert.equal(viewer.viewport.scrollLeft, 24);
+    assert.equal(viewer.viewport.scrollTop, 24);
   });
 
   it("keeps native wheel behavior when the boost is disabled or the PDF cannot scroll", () => {
     lumine.config.set("editor.altWheelScrollMultiplier", 1);
     const disabled = new WheelEvent("wheel", { altKey: true, deltaY: 40, cancelable: true });
     viewer.handleWheel(disabled);
-    expect(disabled.defaultPrevented).toBe(false);
-    expect(viewer.scrollAnimation.active).toBe(false);
+    assert.equal(disabled.defaultPrevented, false);
+    assert.equal(viewer.scrollAnimation.active, false);
     lumine.config.set("editor.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollTop = 0;
     const edge = new WheelEvent("wheel", { altKey: true, deltaY: -40, cancelable: true });
     viewer.handleWheel(edge);
-    expect(edge.defaultPrevented).toBe(false);
+    assert.equal(edge.defaultPrevented, false);
     const loading = new WheelEvent("wheel", { altKey: true, deltaY: 40, cancelable: true });
     viewer.handleWheel.call({ pdfDocument: null }, loading);
-    expect(loading.defaultPrevented).toBe(false);
+    assert.equal(loading.defaultPrevented, false);
   });
 
   for (const modifier of ["ctrlKey", "metaKey"]) {
-    it(`keeps ${modifier} wheel zoom ahead of Alt scrolling`, async () => {
-      const scroll = spyOn(viewer, "scrollBy").and.callThrough();
+    it(`keeps ${modifier} wheel zoom ahead of Alt scrolling`, async ({ mock }) => {
+      const scroll = mock.method(viewer, "scrollBy");
       const event = new WheelEvent("wheel", {
         [modifier]: true,
         altKey: true,
@@ -477,9 +488,9 @@ describe("PDF scrolling", () => {
         cancelable: true,
       });
       await viewer.handleWheel(event);
-      expect(event.defaultPrevented).toBe(true);
-      expect(scroll).not.toHaveBeenCalled();
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(2 * Math.exp(-10 * 0.002), 5);
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(scroll.mock.callCount(), 0);
+      assertClose(viewer.pdfViewer.currentScale, 2 * Math.exp(-10 * 0.002), 5);
     });
   }
 });

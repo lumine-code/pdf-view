@@ -48,15 +48,9 @@ module.exports = [
     },
   },
   {
-    // Specs run in the Lumine jasmine runner and require devDependencies.
-    files: ["spec/**", "**/*-spec.js"],
+    files: ["test/integration/**"],
     languageOptions: {
-      globals: { ...globals.jasmine, conditionPromise: "readonly", flushMicrotasks: "readonly" },
-    },
-    rules: {
-      "n/no-missing-require": "off",
-      "n/no-unpublished-require": "off",
-      "n/no-extraneous-require": "off",
+      globals: { conditionPromise: "readonly", flushMicrotasks: "readonly" },
     },
   },
   // Must be last: turns off lint rules that would conflict with Prettier.

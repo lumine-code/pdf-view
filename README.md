@@ -91,13 +91,13 @@ Adjust the viewer background in your stylesheet:
 
 ## Development
 
-Run `npm install --ignore-scripts` inside this directory. Run `node scripts/test.js` for the Lumine integration specs in `spec/` and `npm run test:unit` for the Node unit tests in `spec/unit/`. The test launcher uses the sibling editor source or `LUMINE_RESOURCE_PATH` and removes its temporary profile when the tests finish.
+Run `npm ci --ignore-scripts` inside this directory, then `npm test` to run both suites. Use `npm run test:unit` for standalone Node tests in `test/unit/` or `npm run test:integration` for tests in `test/integration/` that open a Lumine window. Both use `node:test`. The local launcher `node scripts/test.js` runs the integration suite against the sibling editor source or `LUMINE_RESOURCE_PATH` and removes its temporary profile after the run.
 
 Run `node scripts/preview.js "C:/path/to/document.pdf"` to open an isolated preview with the local navigation, search and Tasks packages. The launcher prints the location of the temporary profile containing the preview log and process ID.
 
 ## Performance
 
-Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js spec/performance-spec.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
+Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js test/integration/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
 
 ## Contributing
 

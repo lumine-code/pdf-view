@@ -43,14 +43,16 @@
     "lib",
     "menus",
     "scripts",
-    "spec",
+    "test/helpers",
+    "test/integration",
     "styles",
     "LICENSE",
     "THIRD_PARTY_NOTICES"
   ],
   "scripts": {
-    "test": "lumine --test spec",
-    "test:unit": "node --test spec/unit/*.test.js",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"test/unit/**/*.test.js\"",
+    "test:integration": "lumine --test test/integration",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

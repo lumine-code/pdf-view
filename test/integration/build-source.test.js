@@ -1,14 +1,19 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertCalledWith } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { CompositeDisposable, Emitter } = require("lumine");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF source builds through registered compiler providers", () => {
+  let mock;
   let main, directory, subscriptions, observations, gates;
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    mock = t.mock;
+
+    window.attachToDOM(lumine.workspace.getElement());
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pdf-source-build-")));
     subscriptions = new CompositeDisposable();
     observations = new Set();
@@ -56,30 +61,24 @@ describe("PDF source builds through registered compiler providers", () => {
       id,
       name: id,
       sources,
-      resolveSource: jasmine
-        .createSpy("resolve source")
-        .and.callFake(async (pdfPath) => sources.get(pdfPath) || null),
+      resolveSource: mock.fn(async (pdfPath) => sources.get(pdfPath) || null),
       canBuild: (sourcePath) =>
         [...sources.values()].includes(sourcePath) && !building.has(sourcePath),
-      build: jasmine.createSpy("build source").and.callFake((sourcePath) => {
+      build: mock.fn((sourcePath) => {
         building.add(sourcePath);
         events.emit("builds");
         return { sourcePath };
       }),
       canToggleCompileOnSave: (sourcePath) => [...sources.values()].includes(sourcePath),
       isCompileOnSaveEnabled: (sourcePath) => observed.has(sourcePath),
-      toggleCompileOnSave: jasmine
-        .createSpy("toggle compile on save")
-        .and.callFake((sourcePath) => {
-          if (observed.has(sourcePath)) observed.delete(sourcePath);
-          else observed.add(sourcePath);
-          events.emit("builds");
-          return true;
-        }),
+      toggleCompileOnSave: mock.fn((sourcePath) => {
+        if (observed.has(sourcePath)) observed.delete(sourcePath);
+        else observed.add(sourcePath);
+        events.emit("builds");
+        return true;
+      }),
       isBuilding: (pdfPath) => building.has(sources.get(pdfPath)),
-      onDidChangeBuilds: jasmine
-        .createSpy("observe builds")
-        .and.callFake((callback) => events.on("builds", callback)),
+      onDidChangeBuilds: mock.fn((callback) => events.on("builds", callback)),
       onDidChangeSources: (callback) => events.on("sources", callback),
       changed(pdfPath) {
         events.emit("sources", pdfPath ? { pdfPath } : undefined);
@@ -126,45 +125,49 @@ describe("PDF source builds through registered compiler providers", () => {
       second = await open(secondPath);
     const editor = await lumine.workspace.open(secondSource);
     editor.getElement().focus();
-    const action = spyOn(main, "compileSource").and.callThrough();
-    const observe = spyOn(main, "toggleCompileOnSave").and.callThrough();
+    const action = mock.method(main, "compileSource");
+    const observe = mock.method(main, "toggleCompileOnSave");
     for (const [viewer, selected, other, expected] of [
       [first, latex, typst, firstSource],
       [second, typst, latex, secondSource],
     ]) {
-      selected.resolveSource.calls.reset();
-      other.resolveSource.calls.reset();
-      selected.toggleCompileOnSave.calls.reset();
-      other.toggleCompileOnSave.calls.reset();
+      selected.resolveSource.mock.resetCalls();
+      other.resolveSource.mock.resetCalls();
+      selected.toggleCompileOnSave.mock.resetCalls();
+      other.toggleCompileOnSave.mock.resetCalls();
       const target = viewer.pagesElement.querySelector(".page");
       lumine.keymaps.handleKeyboardEvent(
         lumine.keymaps.constructor.buildKeydownEvent("f12", { target }),
       );
-      await action.calls.mostRecent().returnValue;
-      expect(selected.build).toHaveBeenCalledOnceWith(expected);
-      expect(selected.resolveSource).toHaveBeenCalled();
-      expect(other.resolveSource).toHaveBeenCalled();
-      expect(lumine.commands.canDispatch(target, "pdf-view:compile")).toBeFalse();
-      const resolves = selected.resolveSource.calls.count();
+      await action.mock.calls.at(-1).result;
+      assert.deepEqual(
+        selected.build.mock.calls.map((call) => call.arguments),
+        [[expected]],
+      );
+      assert.ok(selected.resolveSource.mock.callCount() > 0);
+      assert.ok(other.resolveSource.mock.callCount() > 0);
+      assert.equal(lumine.commands.canDispatch(target, "pdf-view:compile"), false);
+      const resolves = selected.resolveSource.mock.callCount();
       selected.finish(expected);
-      expect(lumine.commands.canDispatch(target, "pdf-view:compile")).toBeTrue();
-      expect(selected.resolveSource.calls.count()).toBe(resolves);
+      assert.equal(lumine.commands.canDispatch(target, "pdf-view:compile"), true);
+      assert.equal(selected.resolveSource.mock.callCount(), resolves);
       for (const enabled of [true, false]) {
         lumine.keymaps.handleKeyboardEvent(
           lumine.keymaps.constructor.buildKeydownEvent("alt-f12", { target }),
         );
-        await observe.calls.mostRecent().returnValue;
-        expect(selected.toggleCompileOnSave).toHaveBeenCalledWith(expected);
-        expect(
+        await observe.mock.calls.at(-1).result;
+        assertCalledWith(selected.toggleCompileOnSave, expected);
+        assert.equal(
           lumine.commands.getCommandState("pdf-view:toggle-compile-on-save", { target }).checked,
-        ).toBe(enabled);
-        expect(other.toggleCompileOnSave).not.toHaveBeenCalled();
+          enabled,
+        );
+        assert.equal(other.toggleCompileOnSave.mock.callCount(), 0);
       }
-      expect(lumine.commands.canDispatch(target, "pdf-view:build")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(target, "pdf-view:build"), false);
     }
-    expect(lumine.workspace.getBottomDock().isVisible()).toBeFalse();
-    expect(editor.getElement().contains(document.activeElement)).toBeTrue();
-    expect(main.consumeTasks).toBeUndefined();
+    assert.equal(lumine.workspace.getBottomDock().isVisible(), false);
+    assert.equal(editor.getElement().contains(document.activeElement), true);
+    assert.equal(main.consumeTasks, undefined);
   });
   it("keeps availability pure and accepts provider-owned source discovery without rendered pages or history", async () => {
     const output = pdf(),
@@ -173,27 +176,29 @@ describe("PDF source builds through registered compiler providers", () => {
     register(payload);
     const viewer = createViewer(output);
     await main.updateBuildSource(viewer);
-    const resolves = payload.resolveSource.calls.count();
-    expect(viewer.pdfDocument).toBeFalsy();
+    const resolves = payload.resolveSource.mock.callCount();
+    assert.ok(!viewer.pdfDocument);
     for (let index = 0; index < 3; index++) {
-      expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeTrue();
-      expect(
+      assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), true);
+      assert.equal(
         lumine.commands.canDispatch(viewer.viewport, "pdf-view:toggle-compile-on-save"),
-      ).toBeTrue();
-      expect(
+        true,
+      );
+      assert.equal(
         lumine.commands.getCommandState("pdf-view:toggle-compile-on-save", {
           target: viewer.viewport,
         }).checked,
-      ).toBeFalse();
-      expect(viewer.getBuildTarget()).toEqual({ providerId: payload.id, filePath: sourcePath });
+        false,
+      );
+      assert.deepEqual(viewer.getBuildTarget(), { providerId: payload.id, filePath: sourcePath });
     }
-    expect(payload.resolveSource.calls.count()).toBe(resolves);
-    expect(payload.build).not.toHaveBeenCalled();
-    expect(payload.toggleCompileOnSave).not.toHaveBeenCalled();
-    const refresh = spyOn(viewer, "scheduleRefresh");
+    assert.equal(payload.resolveSource.mock.callCount(), resolves);
+    assert.equal(payload.build.mock.callCount(), 0);
+    assert.equal(payload.toggleCompileOnSave.mock.callCount(), 0);
+    const refresh = mock.method(viewer, "scheduleRefresh", () => {});
     payload.changed(output);
     await main.updateBuildSource(viewer);
-    expect(refresh).not.toHaveBeenCalled();
+    assert.equal(refresh.mock.callCount(), 0);
   });
   it("passes saved hints only to their matching provider and carries validated metadata through copy and restore", async () => {
     const output = pdf(),
@@ -203,25 +208,25 @@ describe("PDF source builds through registered compiler providers", () => {
     const other = provider("typst");
     register(other);
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeFalse();
-    expect(viewer.getBuildTarget()).toEqual(hint);
-    expect(viewer.getResolvedBuildTarget()).toBeNull();
-    expect(other.resolveSource.calls.mostRecent().args[1].sourcePath).toBeUndefined();
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), false);
+    assert.deepEqual(viewer.getBuildTarget(), hint);
+    assert.equal(viewer.getResolvedBuildTarget(), null);
+    assert.equal(other.resolveSource.mock.calls.at(-1).arguments[1].sourcePath, undefined);
     const payload = provider("latex", [[output, sourcePath]]);
     register(payload);
     await main.updateBuildSource(viewer);
-    expect(payload.resolveSource.calls.mostRecent().args[1].sourcePath).toBe(sourcePath);
-    expect(viewer.getResolvedBuildTarget()).toEqual(hint);
+    assert.equal(payload.resolveSource.mock.calls.at(-1).arguments[1].sourcePath, sourcePath);
+    assert.deepEqual(viewer.getResolvedBuildTarget(), hint);
     const copy = viewer.copy(),
       restored = main.deserialize(viewer.serialize());
     observations.add(copy.fileObservation);
     observations.add(restored.fileObservation);
     for (const item of [copy, restored]) {
       await main.updateBuildSource(item);
-      expect(item.getBuildTarget()).toEqual(hint);
-      expect(lumine.commands.canDispatch(item.viewport, "pdf-view:compile")).toBeTrue();
+      assert.deepEqual(item.getBuildTarget(), hint);
+      assert.equal(lumine.commands.canDispatch(item.viewport, "pdf-view:compile"), true);
     }
-    expect(payload.build).not.toHaveBeenCalled();
+    assert.equal(payload.build.mock.callCount(), 0);
   });
   it("rejects ambiguous ownership and shares subscriptions across identical provider payload leases", async () => {
     const output = pdf(),
@@ -232,22 +237,23 @@ describe("PDF source builds through registered compiler providers", () => {
       again = register(first),
       viewer = createViewer(output);
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeFalse();
-    expect(await main.compileSource(viewer)).toBeNull();
-    expect(
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), false);
+    assert.equal(await main.compileSource(viewer), null);
+    assert.equal(
       lumine.commands.canDispatch(viewer.viewport, "pdf-view:toggle-compile-on-save"),
-    ).toBeFalse();
-    expect(await main.toggleCompileOnSave(viewer)).toBeNull();
-    expect(first.build).not.toHaveBeenCalled();
-    expect(second.build).not.toHaveBeenCalled();
-    expect(first.onDidChangeBuilds).toHaveBeenCalledTimes(1);
+      false,
+    );
+    assert.equal(await main.toggleCompileOnSave(viewer), null);
+    assert.equal(first.build.mock.callCount(), 0);
+    assert.equal(second.build.mock.callCount(), 0);
+    assert.equal(first.onDidChangeBuilds.mock.callCount(), 1);
     again.dispose();
     b.dispose();
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeTrue();
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), true);
     a.dispose();
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), false);
   });
   it("cancels an F12 query on a PDF path change and discards its late reply", async () => {
     const output = pdf(),
@@ -262,7 +268,7 @@ describe("PDF source builds through registered compiler providers", () => {
     const viewer = createViewer(output);
     await main.updateBuildSource(viewer);
     const requests = [];
-    payload.resolveSource.and.callFake(
+    payload.resolveSource.mock.mockImplementation(
       (pdfPath, options) =>
         new Promise((release) => {
           gates.push(release);
@@ -272,15 +278,15 @@ describe("PDF source builds through registered compiler providers", () => {
     const pending = main.compileSource(viewer),
       old = requests[0];
     viewer.setPath(other);
-    expect(old.signal.aborted).toBeTrue();
+    assert.equal(old.signal.aborted, true);
     old.release(firstSource);
-    expect(await pending).toBeNull();
+    assert.equal(await pending, null);
     requests.at(-1).release(otherSource);
     await window.conditionPromise(
       () => main.getBuildBinding(viewer)?.target.filePath === otherSource,
       "the replacement PDF's source",
     );
-    expect(payload.build).not.toHaveBeenCalled();
+    assert.equal(payload.build.mock.callCount(), 0);
   });
   it("cancels pending ownership on provider withdrawal and ignores stale source events", async () => {
     const output = pdf(),
@@ -290,7 +296,7 @@ describe("PDF source builds through registered compiler providers", () => {
       viewer = createViewer(output);
     await main.updateBuildSource(viewer);
     let release;
-    payload.resolveSource.and.callFake(
+    payload.resolveSource.mock.mockImplementation(
       () =>
         new Promise((resolve) => {
           release = resolve;
@@ -299,12 +305,12 @@ describe("PDF source builds through registered compiler providers", () => {
     );
     const pending = main.compileSource(viewer);
     edge.dispose();
-    expect(await pending).toBeNull();
+    assert.equal(await pending, null);
     release(sourcePath);
     payload.changed(output);
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeFalse();
-    expect(payload.build).not.toHaveBeenCalled();
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), false);
+    assert.equal(payload.build.mock.callCount(), 0);
   });
 
   it("rechecks ownership after actual PDF file changes while automatic refresh is disabled", async () => {
@@ -314,15 +320,15 @@ describe("PDF source builds through registered compiler providers", () => {
     register(payload);
     const viewer = await open(output);
     await viewer.fileObservation.ready;
-    payload.resolveSource.calls.reset();
+    payload.resolveSource.mock.resetCalls();
     fs.writeFileSync(output, createPdf({ prefix: "changed" }));
     await window.conditionPromise(
-      () => payload.resolveSource.calls.count() > 0,
+      () => payload.resolveSource.mock.callCount() > 0,
       "a file change to recheck PDF ownership",
     );
     await main.updateBuildSource(viewer);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile")).toBeTrue();
-    expect(payload.build).not.toHaveBeenCalled();
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"), true);
+    assert.equal(payload.build.mock.callCount(), 0);
   });
 
   for (const [command, action] of [
@@ -338,7 +344,7 @@ describe("PDF source builds through registered compiler providers", () => {
       await viewer.fileObservation.ready;
       const changed = new Promise((resolve) => subscriptions.add(viewer.onDidChangeFile(resolve)));
       let signal, release;
-      payload.resolveSource.and.callFake((filePath, options) => {
+      payload.resolveSource.mock.mockImplementation((filePath, options) => {
         if (release) return Promise.resolve(payload.sources.get(filePath));
         signal = options.signal;
         return new Promise((resolve) => {
@@ -350,11 +356,14 @@ describe("PDF source builds through registered compiler providers", () => {
       const pending = main[command](viewer);
       fs.writeFileSync(output, createPdf({ prefix: "changed during source lookup" }));
       await changed;
-      expect(signal.aborted).toBeFalse();
-      expect(payload[action]).not.toHaveBeenCalled();
+      assert.equal(signal.aborted, false);
+      assert.equal(payload[action].mock.callCount(), 0);
       release(sourcePath);
       await pending;
-      expect(payload[action]).toHaveBeenCalledOnceWith(sourcePath);
+      assert.deepEqual(
+        payload[action].mock.calls.map((call) => call.arguments),
+        [[sourcePath]],
+      );
     });
   }
 
@@ -367,7 +376,7 @@ describe("PDF source builds through registered compiler providers", () => {
     const viewer = createViewer(output);
     await main.updateBuildSource(viewer);
     let release;
-    payload.resolveSource.and.callFake((filePath) => {
+    payload.resolveSource.mock.mockImplementation((filePath) => {
       if (release) return Promise.resolve(payload.sources.get(filePath));
       return new Promise((resolve) => {
         release = resolve;
@@ -380,74 +389,83 @@ describe("PDF source builds through registered compiler providers", () => {
     payload.changed(output);
     release(oldSource);
     await pending;
-    expect(payload.build).toHaveBeenCalledOnceWith(newSource);
+    assert.deepEqual(
+      payload.build.mock.calls.map((call) => call.arguments),
+      [[newSource]],
+    );
   });
 
-  it("routes F12 and Alt-F12 through the actual LaTeX and Typst service registrations", async () => {
-    const output = pdf(),
-      tex = source("document.tex"),
-      typ = source("document.typ");
-    fs.writeFileSync(tex, "\\documentclass{article}\n\\begin{document}Text\\end{document}\n");
-    const activate = async (name) => (await lumine.packages.activatePackage(name)).mainModule;
-    const backend = await activate("tasks");
-    try {
-      const latex = await activate("latex-tools");
-      const typst = await activate("typst-tools");
-      const run = spyOn(backend.manager, "run").and.returnValue({});
-      const action = spyOn(main, "compileSource").and.callThrough();
-      const observe = spyOn(main, "toggleCompileOnSave").and.callThrough();
-      for (const [tools, sourcePath, providerId] of [
-        [latex, tex, "latex-tools"],
-        [typst, typ, "typst-tools"],
-      ]) {
-        const viewer =
-          tools === latex
-            ? await tools._openPdfDirect(output, {}, sourcePath)
-            : await tools._openPdfDirect(output, sourcePath);
-        observations.add(viewer.fileObservation);
-        viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
-        await viewer.whenReady();
-        await main.updateBuildSource(viewer);
-        await window.conditionPromise(
-          () =>
-            main.getBuildBinding(viewer)?.target.providerId === providerId &&
-            lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"),
-          "the compiler's registered PDF ownership",
-        );
-        run.calls.reset();
-        lumine.keymaps.handleKeyboardEvent(
-          lumine.keymaps.constructor.buildKeydownEvent("f12", {
-            target: viewer.pagesElement.querySelector(".page") || viewer.viewport,
-          }),
-        );
-        await action.calls.mostRecent().returnValue;
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(run.calls.mostRecent().args[0].providerId).toBe(providerId);
-        expect(run.calls.mostRecent().args[0].filePath).toBe(sourcePath);
-        for (const enabled of [true, false]) {
-          const requests = observe.calls.count();
-          lumine.keymaps.handleKeyboardEvent(
-            lumine.keymaps.constructor.buildKeydownEvent("alt-f12", { target: viewer.viewport }),
+  it(
+    "routes F12 and Alt-F12 through the actual LaTeX and Typst service registrations",
+    { timeout: 20000 },
+    async () => {
+      const output = pdf(),
+        tex = source("document.tex"),
+        typ = source("document.typ");
+      fs.writeFileSync(tex, "\\documentclass{article}\n\\begin{document}Text\\end{document}\n");
+      const activate = async (name) => (await lumine.packages.activatePackage(name)).mainModule;
+      const backend = await activate("tasks");
+      try {
+        const latex = await activate("latex-tools");
+        const typst = await activate("typst-tools");
+        const run = mock.method(backend.manager, "run", () => ({}));
+        const action = mock.method(main, "compileSource");
+        const observe = mock.method(main, "toggleCompileOnSave");
+        for (const [tools, sourcePath, providerId] of [
+          [latex, tex, "latex-tools"],
+          [typst, typ, "typst-tools"],
+        ]) {
+          const viewer =
+            tools === latex
+              ? await tools._openPdfDirect(output, {}, sourcePath)
+              : await tools._openPdfDirect(output, sourcePath);
+          observations.add(viewer.fileObservation);
+          viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+          await viewer.whenReady();
+          await main.updateBuildSource(viewer);
+          await window.conditionPromise(
+            () =>
+              main.getBuildBinding(viewer)?.target.providerId === providerId &&
+              lumine.commands.canDispatch(viewer.viewport, "pdf-view:compile"),
+            "the compiler's registered PDF ownership",
           );
-          expect(observe.calls.count()).toBe(requests + 1);
-          await observe.calls.mostRecent().returnValue;
-          expect(tools.isCompileOnSaveEnabledForFile(sourcePath)).toBe(enabled);
-          expect(
-            backend.manager.getObserved({ providerId }).map((entry) => entry.filePath),
-          ).toEqual(enabled ? [sourcePath] : []);
-          expect(
-            lumine.commands.getCommandState("pdf-view:toggle-compile-on-save", {
-              target: viewer.viewport,
-            }).checked,
-          ).toBe(enabled);
+          run.mock.resetCalls();
+          lumine.keymaps.handleKeyboardEvent(
+            lumine.keymaps.constructor.buildKeydownEvent("f12", {
+              target: viewer.pagesElement.querySelector(".page") || viewer.viewport,
+            }),
+          );
+          await action.mock.calls.at(-1).result;
+          assert.equal(run.mock.callCount(), 1);
+          assert.equal(run.mock.calls.at(-1).arguments[0].providerId, providerId);
+          assert.equal(run.mock.calls.at(-1).arguments[0].filePath, sourcePath);
+          for (const enabled of [true, false]) {
+            const requests = observe.mock.callCount();
+            lumine.keymaps.handleKeyboardEvent(
+              lumine.keymaps.constructor.buildKeydownEvent("alt-f12", { target: viewer.viewport }),
+            );
+            assert.equal(observe.mock.callCount(), requests + 1);
+            await observe.mock.calls.at(-1).result;
+            assert.equal(tools.isCompileOnSaveEnabledForFile(sourcePath), enabled);
+            assert.deepEqual(
+              backend.manager.getObserved({ providerId }).map((entry) => entry.filePath),
+              enabled ? [sourcePath] : [],
+            );
+            assert.equal(
+              lumine.commands.getCommandState("pdf-view:toggle-compile-on-save", {
+                target: viewer.viewport,
+              }).checked,
+              enabled,
+            );
+          }
+          assert.equal(run.mock.callCount(), 1);
+          assert.equal(lumine.workspace.getBottomDock().isVisible(), false);
         }
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(lumine.workspace.getBottomDock().isVisible()).toBeFalse();
+      } finally {
+        await lumine.packages.deactivatePackage("latex-tools");
+        await lumine.packages.deactivatePackage("typst-tools");
+        await lumine.packages.deactivatePackage("tasks");
       }
-    } finally {
-      await lumine.packages.deactivatePackage("latex-tools");
-      await lumine.packages.deactivatePackage("typst-tools");
-      await lumine.packages.deactivatePackage("tasks");
-    }
-  }, 20000);
+    },
+  );
 });

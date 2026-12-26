@@ -1,18 +1,20 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("Native PDF view", () => {
   let main, viewer, directory;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-native-"));
     const pack = await lumine.packages.activatePackage("pdf-view");
     main = pack.mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -55,44 +57,45 @@ describe("Native PDF view", () => {
 
   it("renders a real PDF with a worker, selectable text and native toolbar", async () => {
     await open({ pages: 3 });
-    expect(viewer.element.querySelector("iframe")).toBeNull();
-    expect(viewer.element.querySelector(".pdf-view-controls")).not.toBeNull();
-    expect(viewer.getPageCount()).toBe(3);
-    expect(Object.prototype.toString.call(viewer.document.task._worker.port)).toBe(
+    assert.equal(viewer.element.querySelector("iframe"), null);
+    assert.notEqual(viewer.element.querySelector(".pdf-view-controls"), null);
+    assert.equal(viewer.getPageCount(), 3);
+    assert.equal(
+      Object.prototype.toString.call(viewer.document.task._worker.port),
       "[object Worker]",
     );
-    expect(viewer.pdfViewer.annotationEditorMode).toBe(-1);
-    expect(viewer.pdfViewer.enableScripting).toBe(false);
+    assert.equal(viewer.pdfViewer.annotationEditorMode, -1);
+    assert.equal(viewer.pdfViewer.enableScripting, false);
     await conditionPromise(
       () => viewer.pagesElement.querySelector(".textLayer span"),
       "PDF text layer",
       15000,
     );
-    expect(viewer.pagesElement.textContent).toContain("PDF integration page 1");
+    assert.ok(viewer.pagesElement.textContent.includes("PDF integration page 1"));
   });
 
   it("routes viewing commands to their own surface and preserves state on reload", async () => {
     await open({ pages: 4 });
     lumine.commands.dispatch(viewer.viewport, "pdf-view:last-page");
-    expect(viewer.getCurrentPage()).toBe(4);
+    assert.equal(viewer.getCurrentPage(), 4);
     lumine.commands.dispatch(viewer.viewport, "pdf-view:rotate-clockwise");
     viewer.setScale(1.5);
     const previous = viewer.pdfDocument;
     await viewer.reload();
-    expect(viewer.pdfDocument).not.toBe(previous);
-    expect(viewer.getCurrentPage()).toBe(4);
-    expect(viewer.pdfViewer.pagesRotation).toBe(90);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.5, 2);
+    assert.notEqual(viewer.pdfDocument, previous);
+    assert.equal(viewer.getCurrentPage(), 4);
+    assert.equal(viewer.pdfViewer.pagesRotation, 90);
+    assertClose(viewer.pdfViewer.currentScale, 1.5, 2);
   });
 
-  it("preserves scrolling and zoom changed while the replacement is opening", async () => {
+  it("preserves scrolling and zoom changed while the replacement is opening", async ({ mock }) => {
     await open({ pages: 5 });
-    const PdfDocument = require("../lib/document");
+    const PdfDocument = require("../../lib/document");
     const original = PdfDocument.prototype.open;
     let release, started;
     const blocked = new Promise((resolve) => (release = resolve));
     const opening = new Promise((resolve) => (started = resolve));
-    spyOn(PdfDocument.prototype, "open").and.callFake(async function (...args) {
+    mock.method(PdfDocument.prototype, "open", async function (...args) {
       const pdf = await original.apply(this, args);
       started();
       await blocked;
@@ -117,12 +120,12 @@ describe("Native PDF view", () => {
       const position = viewer.captureView();
       release();
       await pending;
-      expect(viewer.getCurrentPage()).toBe(4);
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.25, 5);
-      expect(viewer.location.left).toBeCloseTo(position.left, 0);
-      expect(viewer.location.top).toBeCloseTo(position.top, 0);
-      expect(publishedView?.left).toBeCloseTo(position.left, 0);
-      expect(publishedView?.top).toBeCloseTo(position.top, 0);
+      assert.equal(viewer.getCurrentPage(), 4);
+      assertClose(viewer.pdfViewer.currentScale, 1.25, 5);
+      assertClose(viewer.location.left, position.left, 0);
+      assertClose(viewer.location.top, position.top, 0);
+      assertClose(publishedView?.left, position.left, 0);
+      assertClose(publishedView?.top, position.top, 0);
     } finally {
       publication.dispose();
       release();
@@ -130,14 +133,14 @@ describe("Native PDF view", () => {
     }
   });
 
-  it("settles a zoom started during reload before replacing the old document", async () => {
+  it("settles a zoom started during reload before replacing the old document", async ({ mock }) => {
     await open({ pages: 5 });
     viewer.setScale(1.25);
-    const PdfDocument = require("../lib/document");
+    const PdfDocument = require("../../lib/document");
     const original = PdfDocument.prototype.open;
     const opening = Promise.withResolvers();
     const blocked = Promise.withResolvers();
-    spyOn(PdfDocument.prototype, "open").and.callFake(async function (...args) {
+    mock.method(PdfDocument.prototype, "open", async function (...args) {
       const pdf = await original.apply(this, args);
       opening.resolve();
       await blocked.promise;
@@ -147,22 +150,22 @@ describe("Native PDF view", () => {
     const animation = viewer.zoomAnimation;
     try {
       await opening.promise;
-      spyOn(animation, "requestFrame").and.stub();
+      mock.method(animation, "requestFrame", () => {});
       const matchMedia = animation.window.matchMedia.bind(animation.window);
-      spyOn(animation.window, "matchMedia").and.callFake((query) =>
+      mock.method(animation.window, "matchMedia", (query) =>
         query === "(prefers-reduced-motion: reduce)" ? { matches: false } : matchMedia(query),
       );
       viewer.setScale(2, { smooth: true });
       animation.tick(animation.duration / 2);
       const scale = animation.previewScale;
-      expect(scale).toBeGreaterThan(1.25);
-      expect(scale).toBeLessThan(2);
-      expect(viewer.pagesElement.style.transform).not.toBe("");
+      assert.ok(scale > 1.25);
+      assert.ok(scale < 2);
+      assert.notEqual(viewer.pagesElement.style.transform, "");
       blocked.resolve();
       await pending;
-      expect(animation.active).toBeFalse();
-      expect(viewer.pagesElement.style.transform).toBe("");
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(scale, 5);
+      assert.equal(animation.active, false);
+      assert.equal(viewer.pagesElement.style.transform, "");
+      assertClose(viewer.pdfViewer.currentScale, scale, 5);
     } finally {
       blocked.resolve();
       animation.cancel({ redraw: false });
@@ -170,12 +173,12 @@ describe("Native PDF view", () => {
     }
   });
 
-  it("coalesces a repeated explicit reload and still opens the latest file", async () => {
+  it("coalesces a repeated explicit reload and still opens the latest file", async ({ mock }) => {
     await open({ pages: 3 });
     const blocked = Promise.withResolvers();
     const positioning = Promise.withResolvers();
     const geometry = viewer.ensurePageGeometry.bind(viewer);
-    spyOn(viewer, "ensurePageGeometry").and.callFake(async (page) => {
+    mock.method(viewer, "ensurePageGeometry", async (page) => {
       positioning.resolve();
       await blocked.promise;
       return geometry(page);
@@ -186,15 +189,15 @@ describe("Native PDF view", () => {
     const first = viewer.reload();
     try {
       await positioning.promise;
-      expect(viewer.reloadPreview.positioning).toBeTrue();
+      assert.equal(viewer.reloadPreview.positioning, true);
       fs.writeFileSync(viewer.getPath(), createPdf({ pages: 5 }));
       const second = viewer.reload();
-      expect(second).not.toBe(first);
-      expect(viewer.reload()).toBe(second);
+      assert.notEqual(second, first);
+      assert.equal(viewer.reload(), second);
       blocked.resolve();
       await second;
-      expect(viewer.getPageCount()).toBe(5);
-      expect(loads).toEqual([4, 5]);
+      assert.equal(viewer.getPageCount(), 5);
+      assert.deepEqual(loads, [4, 5]);
     } finally {
       subscription.dispose();
       blocked.resolve();
@@ -202,20 +205,20 @@ describe("Native PDF view", () => {
     }
   });
 
-  it("publishes loaded document metadata and retires reload observations", async () => {
+  it("publishes loaded document metadata and retires reload observations", async ({ mock }) => {
     await open({ pages: 3 });
-    const changed = jasmine.createSpy("PDF metadata changed");
+    const changed = mock.fn();
     const lease = viewer.onDidChangeMetadata(changed);
     try {
       const [section] = await viewer.getMetadata();
-      expect(section.id).toBe("pdf");
-      expect(section.rows.find((row) => row.id === "pages").value).toBe(3);
+      assert.equal(section.id, "pdf");
+      assert.equal(section.rows.find((row) => row.id === "pages").value, 3);
       await viewer.reload();
-      expect(changed).toHaveBeenCalled();
+      assert.ok(changed.mock.callCount() > 0);
       lease.dispose();
-      changed.calls.reset();
+      changed.mock.resetCalls();
       viewer.emitter.emit("did-load", viewer.pdfDocument);
-      expect(changed).not.toHaveBeenCalled();
+      assert.equal(changed.mock.callCount(), 0);
     } finally {
       lease.dispose();
     }
@@ -236,34 +239,36 @@ describe("Native PDF view", () => {
     });
     try {
       await conditionPromise(() => headers.length === 2, "PDF outline", 10000);
-      expect(headers[0].text).toBe("First");
+      assert.equal(headers[0].text, "First");
       await navigation.navigateTo(viewer, headers[1], { focus: false });
-      expect(viewer.getCurrentPage()).toBe(3);
+      assert.equal(viewer.getCurrentPage(), 3);
       const factory = main.provideSearchAdapter();
-      expect(factory.handlesItem(viewer)).toBe(true);
-      expect(factory.canReplaceItem(viewer)).toBe(false);
+      assert.equal(factory.handlesItem(viewer), true);
+      assert.equal(factory.canReplaceItem(viewer), false);
       const adapter = factory.getAdapterForItem(viewer);
       await adapter.search({ findPattern: "integration", caseSensitive: false, useRegex: false });
-      expect(adapter.getResultCount()).toBe(3);
+      assert.equal(adapter.getResultCount(), 3);
       await adapter.selectNext();
-      expect(adapter.getCurrentResultIndex()).toBeGreaterThanOrEqual(0);
-      expect(viewer.element.querySelector("input[type=search]")).toBeNull();
+      assert.ok(adapter.getCurrentResultIndex() >= 0);
+      assert.equal(viewer.element.querySelector("input[type=search]"), null);
     } finally {
       subscription.dispose();
     }
   });
 
-  it("opens the context menu without invoking SyncTeX and keeps its clicked coordinates", async () => {
+  it("opens the context menu without invoking SyncTeX and keeps its clicked coordinates", async ({
+    mock,
+  }) => {
     await open();
-    const sync = jasmine.createSpy("syncToSource").and.resolveTo(null);
+    const sync = mock.fn(async () => null);
     const service = { syncToSource: sync };
     viewer.getSyncTex = () => service;
     const page = openPageContextMenu();
-    expect(sync).not.toHaveBeenCalled();
-    expect(viewer.contextPosition.page).toBe(1);
+    assert.equal(sync.mock.callCount(), 0);
+    assert.equal(viewer.contextPosition.page, 1);
     lumine.commands.dispatch(page, "pdf-view:synctex");
-    expect(sync).toHaveBeenCalledTimes(1);
-    expect(sync.calls.mostRecent().args[1]).toBe(1);
+    assert.equal(sync.mock.callCount(), 1);
+    assert.equal(sync.mock.calls.at(-1).arguments[1], 1);
   });
 
   it("opens inverse SyncTeX beside the PDF and reuses a source only in its window", async () => {
@@ -282,19 +287,19 @@ describe("Native PDF view", () => {
       const page = openPageContextMenu();
       const [source] = await lumine.commands.dispatch(page, "pdf-view:synctex");
       const sourcePane = workspace.paneForItem(source);
-      expect(source).not.toBe(primary);
-      expect(sourcePane).not.toBe(pdfPane);
-      expect(sourcePane).toBe(pdfPane.findLeftmostSibling());
-      expect(sourcePane.getContainer()).toBe(container);
-      expect(source.getCursorBufferPosition()).toEqual([1, 1]);
+      assert.notEqual(source, primary);
+      assert.notEqual(sourcePane, pdfPane);
+      assert.equal(sourcePane, pdfPane.findLeftmostSibling());
+      assert.equal(sourcePane.getContainer(), container);
+      assert.deepEqual(source.getCursorBufferPosition().toArray(), [1, 1]);
 
       source.setCursorBufferPosition([0, 0]);
-      expect(container.getActivePane()).toBe(sourcePane);
+      assert.equal(container.getActivePane(), sourcePane);
       const [reused] = await lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
-      expect(reused).toBe(source);
-      expect(source.getCursorBufferPosition()).toEqual([1, 1]);
-      expect(primary.getCursorBufferPosition()).toEqual([0, 0]);
-      expect(container.getPanes().length).toBe(2);
+      assert.equal(reused, source);
+      assert.deepEqual(source.getCursorBufferPosition().toArray(), [1, 1]);
+      assert.deepEqual(primary.getCursorBufferPosition().toArray(), [0, 0]);
+      assert.equal(container.getPanes().length, 2);
     } finally {
       provider.dispose();
       primary.destroy();
@@ -321,28 +326,35 @@ describe("Native PDF view", () => {
     try {
       const firstSearch = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
       const secondSearch = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
-      expect(requests.length).toBe(2);
-      expect(requests[0].signal.aborted).toBeTrue();
-      expect(requests[1].signal.aborted).toBeFalse();
-      expect(await firstSearch).toEqual([undefined]);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].signal.aborted, true);
+      assert.equal(requests[1].signal.aborted, false);
+      assert.deepEqual(await firstSearch, [undefined]);
 
       requests[1].response.resolve({ file: newPath, line: 3, column: 1 });
       const [editor] = await secondSearch;
-      expect(editor.getPath()).toBe(newPath);
-      expect(editor.getCursorBufferPosition()).toEqual([2, 1]);
-      expect(workspace.paneForItem(editor)).toBe(pdfPane.findLeftmostSibling());
+      assert.equal(editor.getPath(), newPath);
+      assert.deepEqual(editor.getCursorBufferPosition().toArray(), [2, 1]);
+      assert.equal(workspace.paneForItem(editor), pdfPane.findLeftmostSibling());
 
       requests[0].response.resolve({ file: oldPath, line: 2, column: 1 });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(workspace.getActiveTextEditor()).toBe(editor);
-      expect(workspace.getTextEditors().map((item) => item.getPath())).not.toContain(oldPath);
+      assert.equal(workspace.getActiveTextEditor(), editor);
+      assert.ok(
+        !workspace
+          .getTextEditors()
+          .map((item) => item.getPath())
+          .includes(oldPath),
+      );
     } finally {
       for (const request of requests) request.response.resolve(null);
       provider.dispose();
     }
   });
 
-  it("discards inverse SyncTeX when another window takes focus during the provider request", async () => {
+  it("discards inverse SyncTeX when another window takes focus during the provider request", async ({
+    mock,
+  }) => {
     const workspace = lumine.workspace;
     const primary = workspace.getMainWindow();
     const primaryPane = primary.getEditorContainer().getActivePane();
@@ -362,19 +374,20 @@ describe("Native PDF view", () => {
     let search;
     try {
       await open({}, pdfPane);
-      const focusedWindow = spyOn(workspace, "getFocusedWindow").and.returnValue(window);
+      const focusedWindow = mock.method(workspace, "getFocusedWindow", () => window);
       search = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
       await started.promise;
       primaryPane.activate();
-      focusedWindow.and.returnValue(primary);
+      focusedWindow.mock.mockImplementation(() => primary);
       response.resolve({ file: sourcePath, line: 2, column: 1 });
       await search;
-      expect(workspace.getActivePane()).toBe(primaryPane);
-      expect(
+      assert.equal(workspace.getActivePane(), primaryPane);
+      assert.equal(
         workspace.getTextEditors().some((editor) => editor.getPath() === sourcePath),
-      ).toBeFalse();
-      expect(container.getPanes()).toEqual([pdfPane]);
-      expect(pdfPane.getActiveItem()).toBe(viewer);
+        false,
+      );
+      assert.deepEqual(container.getPanes(), [pdfPane]);
+      assert.equal(pdfPane.getActiveItem(), viewer);
     } finally {
       response.resolve(null);
       await search;
@@ -403,11 +416,11 @@ describe("Native PDF view", () => {
     });
     try {
       const search = lumine.commands.dispatch(openPageContextMenu(), "pdf-view:synctex");
-      expect(capturedSignal.aborted).toBeFalse();
+      assert.equal(capturedSignal.aborted, false);
       pdfPane.activateItem(other);
-      expect(capturedSignal.aborted).toBeTrue();
-      expect(await search).toEqual([undefined]);
-      expect(pdfPane.getContainer().getActivePane()).toBe(sibling);
+      assert.equal(capturedSignal.aborted, true);
+      assert.deepEqual(await search, [undefined]);
+      assert.equal(pdfPane.getContainer().getActivePane(), sibling);
     } finally {
       response.resolve(null);
       provider.dispose();
@@ -415,19 +428,21 @@ describe("Native PDF view", () => {
     }
   });
 
-  it("keeps the previous page when forward SyncTeX is cancelled during page geometry", async () => {
+  it("keeps the previous page when forward SyncTeX is cancelled during page geometry", async ({
+    mock,
+  }) => {
     await open({ pages: 3 });
     const ensurePageGeometry = viewer.ensurePageGeometry.bind(viewer);
     const geometryStarted = Promise.withResolvers();
     const geometryReady = Promise.withResolvers();
-    spyOn(viewer, "ensurePageGeometry").and.callFake(async (page) => {
+    mock.method(viewer, "ensurePageGeometry", async (page) => {
       if (page === 2) {
         geometryStarted.resolve();
         await geometryReady.promise;
       }
       return ensurePageGeometry(page);
     });
-    const scroll = spyOn(viewer.pdfViewer, "scrollPageIntoView").and.callThrough();
+    const scroll = mock.method(viewer.pdfViewer, "scrollPageIntoView");
     const controller = new AbortController();
     const navigation = viewer.scrollToPosition(2, 20, 700, { signal: controller.signal });
     try {
@@ -436,33 +451,35 @@ describe("Native PDF view", () => {
     } finally {
       geometryReady.resolve();
     }
-    expect(await navigation).toBeFalse();
-    expect(scroll).not.toHaveBeenCalled();
-    expect(viewer.getCurrentPage()).toBe(1);
+    assert.equal(await navigation, false);
+    assert.equal(scroll.mock.callCount(), 0);
+    assert.equal(viewer.getCurrentPage(), 1);
 
-    expect(await viewer.scrollToPosition(2, 20, 700)).toBeTrue();
-    expect(scroll.calls.mostRecent().args[0].pageNumber).toBe(2);
+    assert.equal(await viewer.scrollToPosition(2, 20, 700), true);
+    assert.equal(scroll.mock.calls.at(-1).arguments[0].pageNumber, 2);
   });
 
   it("keeps the previous PDF visible when a reload cannot parse the replacement", async () => {
     await open();
     const previous = viewer.pdfDocument;
     fs.writeFileSync(viewer.getPath(), "not a PDF");
-    await expectAsync(viewer.reload()).toBeRejected();
-    expect(viewer.pdfDocument).toBe(previous);
-    expect(viewer.pagesElement.querySelector("canvas")).not.toBeNull();
-    expect(viewer.error).not.toBeNull();
-    expect(await viewer.whenReady()).toBe(viewer);
+    await assert.rejects(viewer.reload());
+    assert.equal(viewer.pdfDocument, previous);
+    assert.notEqual(viewer.pagesElement.querySelector("canvas"), null);
+    assert.notEqual(viewer.error, null);
+    assert.equal(await viewer.whenReady(), viewer);
   });
 
-  it("restores a reload rejected after the native viewer accepted the replacement", async () => {
+  it("restores a reload rejected after the native viewer accepted the replacement", async ({
+    mock,
+  }) => {
     await open({ pages: 3 });
     const previous = viewer.document;
     const previousPdf = viewer.pdfDocument;
     const original = viewer.pdfViewer.setDocument.bind(viewer.pdfViewer);
     const failure = new Error("Native PDF installation failed");
     let candidate;
-    spyOn(viewer.pdfViewer, "setDocument").and.callFake((pdf) => {
+    mock.method(viewer.pdfViewer, "setDocument", (pdf) => {
       original(pdf);
       if (pdf && pdf !== previousPdf) {
         candidate = viewer.document;
@@ -470,20 +487,20 @@ describe("Native PDF view", () => {
       }
     });
 
-    await expectAsync(viewer.reload()).toBeRejectedWith(failure);
+    await assert.rejects(viewer.reload(), failure);
 
-    expect(viewer.document).toBe(previous);
-    expect(viewer.pdfDocument).toBe(previousPdf);
-    expect(viewer.pdfViewer.pdfDocument).toBe(previousPdf);
-    expect(viewer.searchAdapter.document).toBe(previousPdf);
-    expect(previous.closed).toBe(false);
-    expect(candidate.closed).toBe(true);
-    expect(await viewer.whenReady()).toBe(viewer);
-    expect(await viewer.scrollToDestination([2, { name: "Fit" }])).toBe(true);
-    expect(viewer.getCurrentPage()).toBe(3);
+    assert.equal(viewer.document, previous);
+    assert.equal(viewer.pdfDocument, previousPdf);
+    assert.equal(viewer.pdfViewer.pdfDocument, previousPdf);
+    assert.equal(viewer.searchAdapter.document, previousPdf);
+    assert.equal(previous.closed, false);
+    assert.equal(candidate.closed, true);
+    assert.equal(await viewer.whenReady(), viewer);
+    assert.equal(await viewer.scrollToDestination([2, { name: "Fit" }]), true);
+    assert.equal(viewer.getCurrentPage(), 3);
   });
 
-  it("restores the previous live document when reload positioning fails", async () => {
+  it("restores the previous live document when reload positioning fails", async ({ mock }) => {
     await open({ pages: 3 });
     await viewer.setAutoWidth();
     await viewer.goToPage(2);
@@ -495,58 +512,62 @@ describe("Native PDF view", () => {
     const top = viewer.viewport.scrollTop;
     const previous = viewer.document;
     const failure = new Error("PDF initial positioning failed");
-    const position = spyOn(viewer.adaptiveZoom, "update").and.rejectWith(failure);
+    const position = mock.method(viewer.adaptiveZoom, "update", async () => {
+      throw failure;
+    });
 
-    await expectAsync(viewer.reload()).toBeRejectedWith(failure);
+    await assert.rejects(viewer.reload(), failure);
 
-    expect(viewer.document).toBe(previous);
-    expect(viewer.pdfDocument).toBe(previous.pdf);
-    expect(viewer.pdfViewer.pdfDocument).toBe(previous.pdf);
-    expect(viewer.searchAdapter.document).toBe(previous.pdf);
-    expect(previous.closed).toBe(false);
-    expect(await viewer.whenReady()).toBe(viewer);
-    position.and.callThrough();
+    assert.equal(viewer.document, previous);
+    assert.equal(viewer.pdfDocument, previous.pdf);
+    assert.equal(viewer.pdfViewer.pdfDocument, previous.pdf);
+    assert.equal(viewer.searchAdapter.document, previous.pdf);
+    assert.equal(previous.closed, false);
+    assert.equal(await viewer.whenReady(), viewer);
+    position.mock.restore();
     await conditionPromise(
       () => viewer.pdfViewer.getPageView(1).renderingState === 3,
       "restored second page",
     );
-    expect(viewer.viewport.scrollTop).toBe(top);
-    expect(getComputedStyle(viewer.viewport).opacity).toBe("1");
-    expect(original.isConnected).toBeFalse();
-    expect(viewer.element.querySelector(".pdf-view-reload-preview")).toBeNull();
-    expect(await viewer.scrollToDestination([2, { name: "Fit" }])).toBe(true);
+    assert.equal(viewer.viewport.scrollTop, top);
+    assert.equal(getComputedStyle(viewer.viewport).opacity, "1");
+    assert.equal(original.isConnected, false);
+    assert.equal(viewer.element.querySelector(".pdf-view-reload-preview"), null);
+    assert.equal(await viewer.scrollToDestination([2, { name: "Fit" }]), true);
   });
 
-  it("keeps a committed replacement usable when initial positioning fails", async () => {
+  it("keeps a committed replacement usable when initial positioning fails", async ({ mock }) => {
     await open({ pages: 3 });
     viewer.setScale(1.25);
     const previous = viewer.document;
     const replacement = path.join(directory, "replacement.pdf");
     fs.writeFileSync(replacement, createPdf({ pages: 2 }));
     const failure = new Error("Replacement PDF positioning failed");
-    const position = spyOn(viewer, "applyHash").and.rejectWith(failure);
+    const position = mock.method(viewer, "applyHash", async () => {
+      throw failure;
+    });
 
-    await expectAsync(viewer.reusePendingDocument(replacement, "#page=2")).toBeRejectedWith(
-      failure,
-    );
+    await assert.rejects(viewer.reusePendingDocument(replacement, "#page=2"), failure);
 
-    expect(viewer.getPath()).toBe(replacement);
-    expect(viewer.document).not.toBe(previous);
-    expect(viewer.document.closed).toBe(false);
-    expect(viewer.pdfViewer.pdfDocument).toBe(viewer.pdfDocument);
-    expect(viewer.searchAdapter.document).toBe(viewer.pdfDocument);
-    expect(previous.closed).toBe(true);
-    expect(await viewer.whenReady()).toBe(viewer);
-    position.and.callThrough();
-    expect(await viewer.scrollToDestination([1, { name: "Fit" }])).toBe(true);
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getPath(), replacement);
+    assert.notEqual(viewer.document, previous);
+    assert.equal(viewer.document.closed, false);
+    assert.equal(viewer.pdfViewer.pdfDocument, viewer.pdfDocument);
+    assert.equal(viewer.searchAdapter.document, viewer.pdfDocument);
+    assert.equal(previous.closed, true);
+    assert.equal(await viewer.whenReady(), viewer);
+    position.mock.restore();
+    assert.equal(await viewer.scrollToDestination([1, { name: "Fit" }]), true);
+    assert.equal(viewer.getCurrentPage(), 2);
   });
 
-  it("settles an interrupted initialization and releases both document generations", async () => {
+  it("settles an interrupted initialization and releases both document generations", async ({
+    mock,
+  }) => {
     await open();
     const previous = viewer.document;
     const original = viewer.pdfViewer.setDocument.bind(viewer.pdfViewer);
-    spyOn(viewer.pdfViewer, "setDocument").and.callFake((pdf) => {
+    mock.method(viewer.pdfViewer, "setDocument", (pdf) => {
       if (!pdf) original(null);
     });
     const pending = viewer.reload();
@@ -557,8 +578,8 @@ describe("Native PDF view", () => {
     );
     await viewer.destroy();
     await pending;
-    expect(viewer.pageClip.classList.contains("is-reloading")).toBeFalse();
-    expect(previous.closed).toBe(true);
-    expect(viewer.document.closed).toBe(true);
+    assert.equal(viewer.pageClip.classList.contains("is-reloading"), false);
+    assert.equal(previous.closed, true);
+    assert.equal(viewer.document.closed, true);
   });
 });

@@ -1,17 +1,19 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF background and paper edges", () => {
   let main, directory, viewer;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-background-"));
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -30,11 +32,13 @@ describe("PDF background and paper edges", () => {
     await lumine.workspace.open(viewer);
   }
 
-  it("uses the pane background while loading and the app background behind the white paper", async () => {
-    const PdfDocument = require("../lib/document");
+  it("uses the pane background while loading and the app background behind the white paper", async ({
+    mock,
+  }) => {
+    const PdfDocument = require("../../lib/document");
     const open = PdfDocument.prototype.open;
     const { promise: waiting, resolve: release } = Promise.withResolvers();
-    spyOn(PdfDocument.prototype, "open").and.callFake(async function (...args) {
+    mock.method(PdfDocument.prototype, "open", async function (...args) {
       await waiting;
       return open.apply(this, args);
     });
@@ -42,20 +46,20 @@ describe("PDF background and paper edges", () => {
       await mount();
       viewer.element.style.setProperty("--pane-item-background-color", "rgb(65, 43, 21)");
       viewer.element.style.setProperty("--app-background-color", "rgb(12, 34, 56)");
-      expect(viewer.statusElement.textContent).toBe("Loading PDF…");
-      expect(viewer.statusElement.hidden).toBe(false);
-      expect(getComputedStyle(viewer.viewport).backgroundColor).toBe("rgb(65, 43, 21)");
-      expect(getComputedStyle(viewer.statusElement).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      assert.equal(viewer.statusElement.textContent, "Loading PDF…");
+      assert.equal(viewer.statusElement.hidden, false);
+      assert.equal(getComputedStyle(viewer.viewport).backgroundColor, "rgb(65, 43, 21)");
+      assert.equal(getComputedStyle(viewer.statusElement).backgroundColor, "rgba(0, 0, 0, 0)");
     } finally {
       release();
     }
     await viewer.whenReady();
-    expect(viewer.statusElement.hidden).toBe(true);
-    expect(getComputedStyle(viewer.viewport).backgroundColor).toBe("rgb(12, 34, 56)");
-    expect(getComputedStyle(viewer.viewport).backgroundImage).toBe("none");
+    assert.equal(viewer.statusElement.hidden, true);
+    assert.equal(getComputedStyle(viewer.viewport).backgroundColor, "rgb(12, 34, 56)");
+    assert.equal(getComputedStyle(viewer.viewport).backgroundImage, "none");
     const page = viewer.pagesElement.querySelector(".page");
-    expect(getComputedStyle(page).backgroundImage).toBe("none");
-    expect(getComputedStyle(page).backgroundColor).toBe("rgb(255, 255, 255)");
+    assert.equal(getComputedStyle(page).backgroundImage, "none");
+    assert.equal(getComputedStyle(page).backgroundColor, "rgb(255, 255, 255)");
   });
 
   it("keeps the paper itself border-free without changing canvas geometry", async () => {
@@ -64,17 +68,19 @@ describe("PDF background and paper edges", () => {
     const page = viewer.pagesElement.querySelector(".page");
     const expectNoBorder = () => {
       const style = getComputedStyle(page);
-      expect(style.outlineStyle).toBe("none");
+      assert.equal(style.outlineStyle, "none");
       for (const side of ["Top", "Right", "Bottom", "Left"])
-        expect(style[`border${side}Width`]).toBe("0px");
+        assert.equal(style[`border${side}Width`], "0px");
     };
     expectNoBorder();
     await conditionPromise(() => page.querySelector("canvas"), "rendered PDF canvas", 10000);
     expectNoBorder();
     // PDF.js rounds the canvas width to a physical pixel.
-    expect(
-      Math.abs(page.getBoundingClientRect().width - viewer.pdfViewer.getPageView(0).viewport.width),
-    ).toBeLessThan(1.1);
+    assert.ok(
+      Math.abs(
+        page.getBoundingClientRect().width - viewer.pdfViewer.getPageView(0).viewport.width,
+      ) < 1.1,
+    );
   });
 
   it("limits anchored frames to nearby pages and releases them on jumps and teardown", async () => {
@@ -84,31 +90,35 @@ describe("PDF background and paper edges", () => {
     const framedPages = () => [...pagesElement.children].filter((page) => page.style.anchorName);
     function checkFrame(page) {
       const pages = framedPages();
-      expect(pages.length).toBeLessThanOrEqual(6);
-      expect(pages).toContain(page);
-      expect([...pageFrames.children].map((frame) => frame.style.positionAnchor)).toEqual(
+      assert.ok(pages.length <= 6);
+      assert.ok(pages.includes(page));
+      assert.deepEqual(
+        [...pageFrames.children].map((frame) => frame.style.positionAnchor),
         pages.map((item) => item.style.anchorName),
       );
       const frame = pageFrames.children[pages.indexOf(page)];
-      expect(frame.getBoundingClientRect().toJSON()).toEqual(page.getBoundingClientRect().toJSON());
+      assert.deepEqual(
+        frame.getBoundingClientRect().toJSON(),
+        page.getBoundingClientRect().toJSON(),
+      );
       return frame;
     }
 
     const first = pdfViewer.getPageView(0).div;
     const firstFrame = checkFrame(first);
     const middle = pdfViewer.getPageView(59).div;
-    expect(middle.style.anchorName).toBe("");
+    assert.equal(middle.style.anchorName, "");
     await viewer.goToPage(60);
-    expect(first.style.anchorName).toBe("");
-    expect(firstFrame.isConnected).toBeFalse();
+    assert.equal(first.style.anchorName, "");
+    assert.equal(firstFrame.isConnected, false);
     const middleFrame = checkFrame(middle);
     await viewer.goToPage(59);
     checkFrame(pdfViewer.getPageView(58).div);
-    expect(checkFrame(middle)).toBe(middleFrame);
+    assert.equal(checkFrame(middle), middleFrame);
 
     await viewer.destroy();
-    expect(middle.style.anchorName).toBe("");
-    expect(pageFrames.childElementCount).toBe(0);
+    assert.equal(middle.style.anchorName, "");
+    assert.equal(pageFrames.childElementCount, 0);
   });
 
   it("leaves anchors and clips untouched when the visible rows have not changed", async () => {
@@ -122,7 +132,7 @@ describe("PDF background and paper edges", () => {
       for (const page of pagesElement.children)
         observer.observe(page, { attributeFilter: ["style"] });
       pdfViewer.update();
-      expect(observer.takeRecords().length).toBe(0);
+      assert.equal(observer.takeRecords().length, 0);
     } finally {
       observer.disconnect();
     }
@@ -133,19 +143,19 @@ describe("PDF background and paper edges", () => {
     await viewer.whenReady();
     await viewer.goToPage(7);
     const page = viewer.pdfViewer.getPageView(6).div;
-    expect(page.style.anchorName).not.toBe("");
+    assert.notEqual(page.style.anchorName, "");
     viewer.element.style.display = "none";
     await conditionPromise(
       () => viewer.pageFrames.childElementCount === 0,
       "hidden frames released",
     );
-    expect(page.style.anchorName).toBe("");
+    assert.equal(page.style.anchorName, "");
     viewer.element.style.display = "";
     await conditionPromise(() => page.style.anchorName, "visible frame restored");
     const frame = [...viewer.pageFrames.children].find(
       (item) => item.style.positionAnchor === page.style.anchorName,
     );
-    expect(frame.getBoundingClientRect().toJSON()).toEqual(page.getBoundingClientRect().toJSON());
+    assert.deepEqual(frame.getBoundingClientRect().toJSON(), page.getBoundingClientRect().toJSON());
   });
 
   it("draws the page frame outside the paper so width fitting clips the sides", async () => {
@@ -155,23 +165,23 @@ describe("PDF background and paper edges", () => {
     const { viewport, pageFrames } = viewer;
     const frame = pageFrames.firstElementChild;
     const style = getComputedStyle(frame);
-    expect(style.outlineStyle).toBe("solid");
-    expect(style.outlineWidth).toBe("1px");
-    expect(style.outlineOffset).toBe("0px");
+    assert.equal(style.outlineStyle, "solid");
+    assert.equal(style.outlineWidth, "1px");
+    assert.equal(style.outlineOffset, "0px");
 
     for (const preset of ["auto-width", "page-width"]) {
       viewer.setScale(0.75);
       const bounds = viewport.getBoundingClientRect();
       const narrow = frame.getBoundingClientRect();
-      expect(narrow.left - 1).toBeGreaterThan(bounds.left);
-      expect(narrow.right + 1).toBeLessThan(bounds.right);
+      assert.ok(narrow.left - 1 > bounds.left);
+      assert.ok(narrow.right + 1 < bounds.right);
 
       await viewer.setScale(preset);
       const fitted = frame.getBoundingClientRect();
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(1);
-      expect(fitted.left).toBeCloseTo(bounds.left, 1);
-      expect(fitted.right).toBeCloseTo(bounds.right, 1);
-      expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+      assertClose(viewer.pdfViewer.currentScale, 1, 2);
+      assertClose(fitted.left, bounds.left, 1);
+      assertClose(fitted.right, bounds.right, 1);
+      assert.equal(viewport.scrollWidth, viewport.clientWidth);
     }
   });
 
@@ -186,16 +196,16 @@ describe("PDF background and paper edges", () => {
     for (const preset of ["page-height", "page-fit"]) {
       viewer.setScale(0.75);
       viewport.scrollTop = 0;
-      expect(frame.getBoundingClientRect().bottom + 1).toBeLessThan(bounds.bottom);
+      assert.ok(frame.getBoundingClientRect().bottom + 1 < bounds.bottom);
 
       await viewer.setScale(preset);
       viewport.scrollTop = 0;
       const fitted = frame.getBoundingClientRect();
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(1);
-      expect(fitted.top).toBeCloseTo(bounds.top, 1);
-      expect(fitted.bottom).toBeCloseTo(bounds.bottom, 1);
-      expect(fitted.left - 1).toBeGreaterThan(bounds.left);
-      expect(fitted.right + 1).toBeLessThan(bounds.right);
+      assertClose(viewer.pdfViewer.currentScale, 1, 2);
+      assertClose(fitted.top, bounds.top, 1);
+      assertClose(fitted.bottom, bounds.bottom, 1);
+      assert.ok(fitted.left - 1 > bounds.left);
+      assert.ok(fitted.right + 1 < bounds.right);
     }
   });
 
@@ -212,9 +222,9 @@ describe("PDF background and paper edges", () => {
     pdfViewer.update();
     const bounds = viewport.getBoundingClientRect();
     const rounded = second.getBoundingClientRect();
-    expect(rounded.left - bounds.left).toBeGreaterThan(1);
-    expect(bounds.right - rounded.right).toBeGreaterThan(1);
-    expect(getComputedStyle(pageFrames.children[1]).clipPath).toBe("inset(-1px 1px)");
+    assert.ok(rounded.left - bounds.left > 1);
+    assert.ok(bounds.right - rounded.right > 1);
+    assert.equal(getComputedStyle(pageFrames.children[1]).clipPath, "inset(-1px 1px)");
 
     viewer.element.style.width = "1000px";
     viewer.element.style.height = "1055px";
@@ -224,9 +234,7 @@ describe("PDF background and paper edges", () => {
     const first = pdfViewer.getPageView(0).div;
     first.style.setProperty("--scale-round-y", "4px");
     pdfViewer.update();
-    expect(
-      viewport.getBoundingClientRect().bottom - first.getBoundingClientRect().bottom,
-    ).toBeGreaterThan(1);
-    expect(getComputedStyle(pageFrames.firstElementChild).clipPath).toBe("inset(1px -1px)");
+    assert.ok(viewport.getBoundingClientRect().bottom - first.getBoundingClientRect().bottom > 1);
+    assert.equal(getComputedStyle(pageFrames.firstElementChild).clipPath, "inset(1px -1px)");
   });
 });

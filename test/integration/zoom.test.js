@@ -1,18 +1,23 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose, assertCalledWith } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF adaptive width zoom", () => {
+  let mock;
   let main, viewers, directory;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    mock = t.mock;
+
     lumine.config.set("pdf-view.autoRefresh", false);
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-zoom-"));
     viewers = [];
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -57,17 +62,17 @@ describe("PDF adaptive width zoom", () => {
 
   it("defaults to automatic width fitting and caps a wide viewport at 100 percent", async () => {
     const viewer = await open(420, 170);
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
-    expect(viewer.getViewState().scale).toBeLessThan(1);
-    expect(viewer.pdfViewer.getPageView(0).width).toBeCloseTo(viewer.viewport.clientWidth, 0);
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
+    assert.ok(viewer.getViewState().scale < 1);
+    assertClose(viewer.pdfViewer.getPageView(0).width, viewer.viewport.clientWidth, 0);
     // Width fitting deliberately leaves a tall page taller than this viewport.
-    expect(viewer.pdfViewer.getPageView(0).height).toBeGreaterThan(viewer.viewport.clientHeight);
+    assert.ok(viewer.pdfViewer.getPageView(0).height > viewer.viewport.clientHeight);
     viewer.element.style.width = "1400px";
     await waitForWidth(viewer);
-    expect(viewer.getViewState().scale).toBe(1);
+    assert.equal(viewer.getViewState().scale, 1);
     viewer.setScale("page-width");
-    expect(viewer.getViewState().scale).toBeGreaterThan(1);
-    expect(viewer.getViewState().zoomMode).toBeNull();
+    assert.ok(viewer.getViewState().scale > 1);
+    assert.equal(viewer.getViewState().zoomMode, null);
   });
 
   it("shares zoom and tool choices across popup/application aliases without borrowing another viewer's state", async () => {
@@ -80,30 +85,30 @@ describe("PDF adaptive width zoom", () => {
     second.setScale("page-fit");
     const state = (command, target = first.viewport, detail) =>
       lumine.commands.getCommandState(`pdf-view:${command}`, { target, detail });
-    expect(lumine.workspace.getActivePaneItem()).toBe(second);
-    expect(state("automatic-zoom")).toEqual({ type: "radio", checked: true });
-    expect(state("fit-to-view")).toEqual({ type: "radio", checked: false });
-    expect(state("fit-to-view", second.viewport)).toEqual({ type: "radio", checked: true });
-    expect(state("automatic-zoom", second.viewport)).toEqual({ type: "radio", checked: false });
+    assert.equal(lumine.workspace.getActivePaneItem(), second);
+    assert.deepEqual(state("automatic-zoom"), { type: "radio", checked: true });
+    assert.deepEqual(state("fit-to-view"), { type: "radio", checked: false });
+    assert.deepEqual(state("fit-to-view", second.viewport), { type: "radio", checked: true });
+    assert.deepEqual(state("automatic-zoom", second.viewport), { type: "radio", checked: false });
 
-    const invalidate = spyOn(lumine.commands, "invalidateAvailability").and.callThrough();
+    const invalidate = mock.method(lumine.commands, "invalidateAvailability");
     first.setScale(1);
-    expect(invalidate).toHaveBeenCalledWith({ target: first.element });
-    expect(state("automatic-zoom").checked).toBe(false);
-    expect(state("zoom-100")).toEqual({ type: "radio", checked: true });
+    assertCalledWith(invalidate, { target: first.element });
+    assert.equal(state("automatic-zoom").checked, false);
+    assert.deepEqual(state("zoom-100"), { type: "radio", checked: true });
     first.setScale(0.5);
-    expect(state("zoom-100").checked).toBe(false);
-    expect(state("set-zoom", first.viewport, { scale: 0.5 })).toEqual({
+    assert.equal(state("zoom-100").checked, false);
+    assert.deepEqual(state("set-zoom", first.viewport, { scale: 0.5 }), {
       type: "radio",
       checked: true,
     });
-    expect(state("set-zoom", first.viewport, { scale: 1 }).checked).toBe(false);
-    invalidate.calls.reset();
+    assert.equal(state("set-zoom", first.viewport, { scale: 1 }).checked, false);
+    invalidate.mock.resetCalls();
     first.executeCommand("hand-tool");
-    expect(invalidate).toHaveBeenCalledWith({ target: first.element });
-    expect(state("hand-tool")).toEqual({ type: "radio", checked: true });
-    expect(state("select-tool").checked).toBe(false);
-    expect(state("select-tool", second.viewport).checked).toBe(true);
+    assertCalledWith(invalidate, { target: first.element });
+    assert.deepEqual(state("hand-tool"), { type: "radio", checked: true });
+    assert.equal(state("select-tool").checked, false);
+    assert.equal(state("select-tool", second.viewport).checked, true);
     for (const command of [
       "zoom-in",
       "zoom-out",
@@ -112,7 +117,7 @@ describe("PDF adaptive width zoom", () => {
       "next-page",
       "previous-page",
     ]) {
-      expect(state(command)).toBeNull();
+      assert.equal(state(command), null);
     }
   });
 
@@ -123,15 +128,15 @@ describe("PDF adaptive width zoom", () => {
       420,
       300,
     );
-    expect(restored.pdfViewer.currentScale).toBe(0.75);
-    expect(restored.zoomMode).toBeNull();
+    assert.equal(restored.pdfViewer.currentScale, 0.75);
+    assert.equal(restored.zoomMode, null);
     const explicit = await attach(
       main.createViewer(viewer.getPath(), "#page=1&zoom=150"),
       420,
       300,
     );
-    expect(explicit.pdfViewer.currentScale).toBe(1.5);
-    expect(explicit.zoomMode).toBeNull();
+    assert.equal(explicit.pdfViewer.currentScale, 1.5);
+    assert.equal(explicit.zoomMode, null);
   });
 
   it("adapts to width changes and ignores changes to viewport height", async () => {
@@ -144,16 +149,17 @@ describe("PDF adaptive width zoom", () => {
     await waitForWidth(viewer);
     // Height can introduce a vertical scrollbar and reduce the available
     // width. Only that width change may influence the fitted scale.
-    expect(viewer.getViewState().scale).toBeCloseTo(
+    assertClose(
+      viewer.getViewState().scale,
       (scale * viewer.viewport.clientWidth) / availableWidth,
       4,
     );
     viewer.element.style.width = "350px";
     await waitForWidth(viewer);
-    expect(viewer.getViewState().scale).toBeLessThan(scale);
+    assert.ok(viewer.getViewState().scale < scale);
     viewer.element.style.width = "1200px";
     await waitForWidth(viewer);
-    expect(viewer.getViewState().scale).toBe(1);
+    assert.equal(viewer.getViewState().scale, 1);
   });
 
   it("refits on window resize without waiting for a pane observer or scrolling", async () => {
@@ -179,11 +185,11 @@ describe("PDF adaptive width zoom", () => {
     viewer.element.style.width = "800px";
     window.dispatchEvent(new window.Event("resize"));
     await twoFrames();
-    expect(viewer.pdfViewer.currentScale).toBe(0.75);
-    const layout = spyOn(viewer, "layoutChanged").and.callThrough();
+    assert.equal(viewer.pdfViewer.currentScale, 0.75);
+    const layout = mock.method(viewer, "layoutChanged");
     await viewer.destroy();
     window.dispatchEvent(new window.Event("resize"));
-    expect(layout).not.toHaveBeenCalled();
+    assert.equal(layout.mock.callCount(), 0);
   });
 
   it("refits a pane when the native window changes size without user input", async () => {
@@ -219,44 +225,44 @@ describe("PDF adaptive width zoom", () => {
     for (const value of [0.75, "page-width", "page-fit", "page-actual"]) {
       await viewer.executeCommand("automatic-zoom");
       viewer.setScale(value);
-      expect(viewer.getViewState().zoomMode).toBeNull();
+      assert.equal(viewer.getViewState().zoomMode, null);
     }
     for (const command of ["zoom-in", "zoom-out"]) {
       await viewer.executeCommand("automatic-zoom");
       await viewer.executeCommand(command);
-      expect(viewer.getViewState().zoomMode).toBeNull();
+      assert.equal(viewer.getViewState().zoomMode, null);
     }
     viewer.setScale(0.75);
     viewer.element.style.width = "1400px";
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    expect(viewer.getViewState().scale).toBe(0.75);
+    assert.equal(viewer.getViewState().scale, 0.75);
     // Exiting at the same numeric scale still updates the toolbar's mode.
     await viewer.executeCommand("automatic-zoom");
-    expect(viewer.getViewState().scale).toBe(1);
+    assert.equal(viewer.getViewState().scale, 1);
     viewer.setScale(1);
-    expect(viewer.getViewState().zoomMode).toBeNull();
+    assert.equal(viewer.getViewState().zoomMode, null);
     viewer.element.style.width = "60px";
     await viewer.executeCommand("automatic-zoom");
-    expect(viewer.getViewState().scale).toBeLessThan(0.1);
+    assert.ok(viewer.getViewState().scale < 0.1);
     await viewer.executeCommand("zoom-in");
-    expect(viewer.getViewState().zoomMode).toBeNull();
-    expect(viewer.getViewState().scale).toBe(0.1);
+    assert.equal(viewer.getViewState().zoomMode, null);
+    assert.equal(viewer.getViewState().scale, 0.1);
   });
 
   it("preserves adaptive mode through reload, serialization and pane copies", async () => {
     const viewer = await open(450, 500);
     await viewer.executeCommand("automatic-zoom");
-    expect(viewer.captureView().zoomMode).toBe("auto-width");
-    expect(viewer.serialize().state.zoomMode).toBe("auto-width");
+    assert.equal(viewer.captureView().zoomMode, "auto-width");
+    assert.equal(viewer.serialize().state.zoomMode, "auto-width");
     await viewer.reload();
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
     await waitForWidth(viewer);
     const copy = await attach(viewer.copy(), 1200, 300);
-    expect(copy.getViewState().zoomMode).toBe("auto-width");
-    expect(copy.getViewState().scale).toBe(1);
+    assert.equal(copy.getViewState().zoomMode, "auto-width");
+    assert.equal(copy.getViewState().scale, 1);
     copy.element.style.width = "420px";
     await waitForWidth(copy);
-    expect(copy.getViewState().scale).toBeLessThan(1);
+    assert.ok(copy.getViewState().scale < 1);
   });
 
   async function waitForPreset(viewer, preset, pageNumber = viewer.getCurrentPage()) {
@@ -305,35 +311,33 @@ describe("PDF adaptive width zoom", () => {
       viewer.element.style.height = "210px";
       viewer.layoutChanged();
       await waitForPreset(viewer, preset);
-      expect(viewer.captureView().scaleValue).toBe(preset);
+      assert.equal(viewer.captureView().scaleValue, preset);
     }
     viewer.setScale("page-actual");
     viewer.element.style.width = "1400px";
     viewer.element.style.height = "900px";
     viewer.layoutChanged();
     await twoFrames();
-    expect(viewer.getViewState().scale).toBe(1);
+    assert.equal(viewer.getViewState().scale, 1);
   });
 
   function holdUnvisitedGeometry(viewer, pageNumber) {
     viewer.setScale(1);
-    expect(viewer.pdfViewer.getPageView(pageNumber - 1).pdfPage).toBeFalsy();
-    let resolvePage;
-    const geometry = spyOn(viewer, "ensurePageGeometry").and.returnValue(
-      new Promise((resolve) => (resolvePage = resolve)),
-    );
+    assert.ok(!viewer.pdfViewer.getPageView(pageNumber - 1).pdfPage);
+    const { promise, resolve } = Promise.withResolvers();
+    const geometry = mock.method(viewer, "ensurePageGeometry", () => promise);
     // Select the lazy placeholder without the normal navigation prefetch.
     viewer.pdfViewer.currentPageNumber = pageNumber;
-    return { geometry, release: resolvePage };
+    return { geometry, release: resolve };
   }
 
   it("retains a requested fit mode when resize interrupts pending geometry or a zoom animation", async () => {
     const viewer = await open(1000, 800, { pages: 8 });
     const { geometry, release } = holdUnvisitedGeometry(viewer, 8);
     const pending = viewer.setScale("page-fit", { smooth: true });
-    expect(geometry).toHaveBeenCalledWith(8);
-    expect(viewer.captureView().scaleValue).toBe("page-fit");
-    geometry.and.callThrough();
+    assertCalledWith(geometry, 8);
+    assert.equal(viewer.captureView().scaleValue, "page-fit");
+    geometry.mock.restore();
     viewer.element.style.height = "300px";
     viewer.layoutChanged();
     release(await viewer.pdfDocument.getPage(8));
@@ -345,19 +349,19 @@ describe("PDF adaptive width zoom", () => {
     await viewer.goToPage(8);
     const animating = viewer.setScale("page-width", { smooth: true });
     await twoFrames();
-    expect(viewer.zoomAnimation.active).toBe(true);
+    assert.equal(viewer.zoomAnimation.active, true);
     viewer.element.style.width = "410px";
     viewer.layoutChanged();
     await animating;
     await waitForPreset(viewer, "page-width", 8);
-    expect(viewer.getViewState().scaleValue).toBe("page-width");
+    assert.equal(viewer.getViewState().scaleValue, "page-width");
   });
 
   it("preserves fit mode through a copy during selection and reload in the new pane size", async () => {
     const viewer = await open(1000, 800);
     setMotion(viewer, true);
     const pending = viewer.setScale("page-fit", { smooth: true });
-    expect(viewer.serialize().state.scaleValue).toBe("page-fit");
+    assert.equal(viewer.serialize().state.scaleValue, "page-fit");
     const copy = await attach(viewer.copy(), 420, 230);
     await pending;
     await waitForPreset(copy, "page-fit");
@@ -379,16 +383,16 @@ describe("PDF adaptive width zoom", () => {
     const firstScale = viewer.getViewState().scale;
     viewer.goToPage(2);
     await waitForWidth(viewer, 2);
-    expect(viewer.getViewState().scale).toBeLessThan(firstScale);
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
+    assert.ok(viewer.getViewState().scale < firstScale);
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
     viewer.executeCommand("rotate-clockwise");
     await waitForWidth(viewer, 2);
-    expect(viewer.getCurrentPage()).toBe(2);
-    expect(viewer.getViewState().scale).toBeGreaterThan(firstScale);
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
+    assert.equal(viewer.getCurrentPage(), 2);
+    assert.ok(viewer.getViewState().scale > firstScale);
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
     viewer.goToPage(1);
     await waitForWidth(viewer);
-    expect(viewer.pdfViewer.pagesRotation).toBe(90);
+    assert.equal(viewer.pdfViewer.pagesRotation, 90);
   });
 
   for (const [command, preset] of [
@@ -403,14 +407,14 @@ describe("PDF adaptive width zoom", () => {
       const wide = viewer.pdfViewer.getPageView(6);
       await viewer.executeCommand(command);
       await waitForPreset(viewer, preset, 1);
-      expect(wide.pdfPage).toBeFalsy();
+      assert.ok(!wide.pdfPage);
 
       await viewer.goToPage(7);
       await waitForPreset(viewer, preset, 7);
-      expect(
-        Math.abs(centerX(wide.div.getBoundingClientRect()) - viewportCenterX(viewer.viewport)),
-      ).toBeLessThan(1);
-      expect(viewer.pdfViewer.getPageView(4).pdfPage).toBeFalsy();
+      assert.ok(
+        Math.abs(centerX(wide.div.getBoundingClientRect()) - viewportCenterX(viewer.viewport)) < 1,
+      );
+      assert.ok(!viewer.pdfViewer.getPageView(4).pdfPage);
 
       viewer.executeCommand("rotate-clockwise");
       await waitForPreset(viewer, preset, 7);
@@ -422,7 +426,7 @@ describe("PDF adaptive width zoom", () => {
       viewer.viewport.scrollTop =
         second.offsetTop + second.offsetHeight / 2 - viewer.viewport.clientHeight / 2;
       await waitForPreset(viewer, preset, 2);
-      expect(viewer.pageLayout.pageAtFocusLine()).toBe(2);
+      assert.equal(viewer.pageLayout.pageAtFocusLine(), 2);
     });
   }
 
@@ -451,7 +455,7 @@ describe("PDF adaptive width zoom", () => {
 
       viewer.element.style.width = "420px";
       await waitForPreset(viewer, preset, 2);
-      expect(Math.abs(readingY() - before)).toBeLessThan(2);
+      assert.ok(Math.abs(readingY() - before) < 2);
     });
   }
 
@@ -467,14 +471,14 @@ describe("PDF adaptive width zoom", () => {
 
   function expectVisibleWidth(viewer, number, width = viewer.viewport.clientWidth) {
     const sheet = viewer.pdfViewer.getPageView(number - 1).div.getBoundingClientRect();
-    expect(Math.abs(sheet.width - width)).toBeLessThan(2);
-    expect(Math.abs(centerX(sheet) - viewportCenterX(viewer.viewport))).toBeLessThan(1);
+    assert.ok(Math.abs(sheet.width - width) < 2);
+    assert.ok(Math.abs(centerX(sheet) - viewportCenterX(viewer.viewport)) < 1);
   }
 
   it("fits each reading page during a burst and commits only the sheet where it stops", async () => {
     const viewer = await mixedSheets();
     const { viewport, pdfViewer } = viewer;
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const refresh = mock.method(pdfViewer, "refresh");
     const initial = pdfViewer.currentScale;
     for (let number = 2; number <= 6; number++) {
       const page = pdfViewer.getPageView(number - 1);
@@ -483,14 +487,14 @@ describe("PDF adaptive width zoom", () => {
       // Geometry hints can arrive while newly visible pages are still loading.
       viewer.adaptiveZoom.schedule();
       await window.flushMicrotasks();
-      expect(viewer.getCurrentPage()).toBe(number);
-      expect(pdfViewer.currentScale).toBe(initial);
-      expect(refresh).not.toHaveBeenCalled();
+      assert.equal(viewer.getCurrentPage(), number);
+      assert.equal(pdfViewer.currentScale, initial);
+      assert.equal(refresh.mock.callCount(), 0);
       expectVisibleWidth(viewer, number);
       if (number % 2 === 0) {
-        expect(viewer.previewScale).toBeCloseTo(620 / 1280, 6);
+        assertClose(viewer.previewScale, 620 / 1280, 6);
       } else {
-        expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+        assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
       }
       const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
       const shown = pdfPoint(viewer, viewportCenterX(viewport), line, number - 1)[1];
@@ -499,7 +503,7 @@ describe("PDF adaptive width zoom", () => {
         0,
         (y * page.viewport.height) / page.div.offsetHeight,
       )[1];
-      expect(Math.abs(shown - source)).toBeLessThan(2);
+      assert.ok(Math.abs(shown - source) < 2);
     }
     const y = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
     const readingY = () => pdfPoint(viewer, viewportCenterX(viewport), y, 5)[1];
@@ -507,9 +511,9 @@ describe("PDF adaptive width zoom", () => {
     // At a scroll limit the last wheel event can arrive without another scroll.
     viewer.handleWheel(new WheelEvent("wheel", { deltaY: 10 }));
     await waitForWidth(viewer, 6);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
-    expect(Math.abs(readingY() - point)).toBeLessThan(2);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
+    assert.ok(Math.abs(readingY() - point) < 2);
   });
 
   for (const [mode, width] of [
@@ -530,21 +534,21 @@ describe("PDF adaptive width zoom", () => {
       await twoFrames();
       const { viewport, pdfViewer } = viewer;
       const initial = pdfViewer.currentScale;
-      const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+      const refresh = mock.method(pdfViewer, "refresh");
       viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop + 90;
       viewport.dispatchEvent(new Event("scroll"));
       await window.flushMicrotasks();
       expectVisibleWidth(viewer, 2, width);
-      expect(viewer.previewScale).toBeCloseTo(width / 480, 6);
-      expect(pdfViewer.currentScale).toBe(initial);
+      assertClose(viewer.previewScale, width / 480, 6);
+      assert.equal(pdfViewer.currentScale, initial);
       viewport.scrollTop = 0;
       viewport.dispatchEvent(new Event("scroll"));
       await window.flushMicrotasks();
       expectVisibleWidth(viewer, 1);
-      expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+      assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
       await window.timeoutPromise(150);
-      expect(refresh).not.toHaveBeenCalled();
-      expect(viewer.getCurrentPage()).toBe(1);
+      assert.equal(refresh.mock.callCount(), 0);
+      assert.equal(viewer.getCurrentPage(), 1);
     });
   }
 
@@ -560,7 +564,7 @@ describe("PDF adaptive width zoom", () => {
     await twoFrames();
     // Advance only the keyboard gesture. The native fit timer keeps running.
     let draw;
-    spyOn(pageScroller.frame, "schedule").and.callFake((owner, callback) => {
+    mock.method(pageScroller.frame, "schedule", (owner, callback) => {
       draw = callback;
     });
     const key = (type) =>
@@ -578,18 +582,18 @@ describe("PDF adaptive width zoom", () => {
     const start = window.performance.now();
     try {
       for (let ms = 25; ms <= 500; ms += 25) draw(start + ms);
-      expect(viewer.getCurrentPage()).toBe(2);
+      assert.equal(viewer.getCurrentPage(), 2);
       expectVisibleWidth(viewer, 2);
       const top = viewport.scrollTop;
       await window.timeoutPromise(150);
-      expect(pdfViewer.currentScale).toBe(initial);
-      expect(pageScroller.active).toBeTrue();
+      assert.equal(pdfViewer.currentScale, initial);
+      assert.equal(pageScroller.active, true);
       for (let ms = 525; ms <= 750; ms += 25) draw(start + ms);
-      expect(viewport.scrollTop).toBeGreaterThan(top);
+      assert.ok(viewport.scrollTop > top);
     } finally {
       key("keyup");
     }
-    expect(pageScroller.active).toBeFalse();
+    assert.equal(pageScroller.active, false);
     await waitForWidth(viewer, 2);
   });
 
@@ -597,7 +601,7 @@ describe("PDF adaptive width zoom", () => {
     const viewer = await mixedSheets();
     setMotion(viewer);
     const { viewport, pdfViewer, scrollAnimation } = viewer;
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const refresh = mock.method(pdfViewer, "refresh");
     const clock = useAnimationClock(viewer, scrollAnimation);
     try {
       const target = pdfViewer.getPageView(1).div.offsetTop + 190;
@@ -608,18 +612,18 @@ describe("PDF adaptive width zoom", () => {
           (target - viewport.scrollTop) / lumine.config.get("editor.altWheelScrollMultiplier"),
       });
       const finished = viewer.handleWheel(event);
-      expect(event.defaultPrevented).toBeTrue();
+      assert.equal(event.defaultPrevented, true);
       clock.frame(60);
-      expect(scrollAnimation.active).toBeTrue();
+      assert.equal(scrollAnimation.active, true);
       expectVisibleWidth(viewer, 2);
-      expect(refresh).not.toHaveBeenCalled();
+      assert.equal(refresh.mock.callCount(), 0);
       clock.frame(120);
       await finished;
-      expect(viewport.scrollTop).toBe(target);
+      assert.equal(viewport.scrollTop, target);
       expectVisibleWidth(viewer, 2);
-      expect(refresh).not.toHaveBeenCalled();
+      assert.equal(refresh.mock.callCount(), 0);
       await waitForWidth(viewer, 2);
-      expect(refresh).toHaveBeenCalledTimes(1);
+      assert.equal(refresh.mock.callCount(), 1);
     } finally {
       clock.restore();
     }
@@ -633,8 +637,8 @@ describe("PDF adaptive width zoom", () => {
     await twoFrames();
     const { viewport, pdfViewer, scrollAnimation } = viewer;
     const sheet = pdfViewer.getPageView(7);
-    expect(sheet.pdfPage).toBeFalsy();
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    assert.ok(!sheet.pdfPage);
+    const refresh = mock.method(pdfViewer, "refresh");
     const clock = useAnimationClock(viewer, scrollAnimation);
     try {
       // Hold the gesture on the placeholder while PDF.js fetches its geometry.
@@ -642,13 +646,13 @@ describe("PDF adaptive width zoom", () => {
       const finished = viewer.scrollBy({ top: target - viewport.scrollTop });
       clock.frame(110);
       await waitForCanvas(sheet);
-      expect(scrollAnimation.active).toBeTrue();
+      assert.equal(scrollAnimation.active, true);
       expectVisibleWidth(viewer, 8);
-      expect(refresh).not.toHaveBeenCalled();
+      assert.equal(refresh.mock.callCount(), 0);
       clock.frame(120);
       await finished;
       await waitForWidth(viewer, 8);
-      expect(refresh).toHaveBeenCalledTimes(1);
+      assert.equal(refresh.mock.callCount(), 1);
     } finally {
       clock.restore();
     }
@@ -668,7 +672,7 @@ describe("PDF adaptive width zoom", () => {
       await viewer.ensurePageGeometry(2);
       await twoFrames();
       const { viewport, pdfViewer } = viewer;
-      const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+      const refresh = mock.method(pdfViewer, "refresh");
       const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
       const readingY = () => pdfPoint(viewer, viewportCenterX(viewport), line, 1)[1];
       viewport.style.paddingBottom = "10px";
@@ -679,20 +683,20 @@ describe("PDF adaptive width zoom", () => {
         await window.flushMicrotasks();
         expectVisibleWidth(viewer, 2, shown);
         const sheet = pdfViewer.getPageView(1).div.getBoundingClientRect();
-        expect(sheet.top).toBeLessThan(line);
-        expect(sheet.bottom).toBeGreaterThan(line);
+        assert.ok(sheet.top < line);
+        assert.ok(sheet.bottom > line);
       }
       const point = readingY();
       // Simulate the native scroll range shrinking while the preview is live.
       const top = viewport.scrollTop;
       viewport.style.removeProperty("padding-bottom");
-      expect(viewport.scrollTop).toBeLessThan(top);
+      assert.ok(viewport.scrollTop < top);
       viewport.dispatchEvent(new Event("scroll"));
-      expect(Math.abs(readingY() - point)).toBeLessThan(2);
-      expect(refresh).not.toHaveBeenCalled();
+      assert.ok(Math.abs(readingY() - point) < 2);
+      assert.equal(refresh.mock.callCount(), 0);
       await waitForWidth(viewer, 2);
-      expect(refresh).toHaveBeenCalledTimes(1);
-      expect(Math.abs(readingY() - point)).toBeLessThan(2);
+      assert.equal(refresh.mock.callCount(), 1);
+      assert.ok(Math.abs(readingY() - point) < 2);
     });
   }
 
@@ -700,13 +704,13 @@ describe("PDF adaptive width zoom", () => {
     const viewer = await mixedSheets();
     setMotion(viewer);
     const { viewport, pdfViewer } = viewer;
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const refresh = mock.method(pdfViewer, "refresh");
     const target = pdfViewer.getPageView(5).div.offsetTop + 70;
     await viewer.scrollBy({ top: target - viewport.scrollTop });
-    expect(viewport.scrollTop).toBe(target);
-    expect(refresh).not.toHaveBeenCalled();
+    assert.equal(viewport.scrollTop, target);
+    assert.equal(refresh.mock.callCount(), 0);
     await waitForWidth(viewer, 6);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    assert.equal(refresh.mock.callCount(), 1);
   });
 
   it("does not revive a pending scroll fit after a manual zoom or navigation", async () => {
@@ -714,20 +718,20 @@ describe("PDF adaptive width zoom", () => {
     const { viewport, pdfViewer } = viewer;
     viewport.scrollTop = pdfViewer.getPageView(1).div.offsetTop;
     viewport.dispatchEvent(new Event("scroll"));
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
     expectVisibleWidth(viewer, 2);
     await viewer.goToPage(4);
-    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
-    expect(pdfViewer.currentScale).toBeCloseTo(620 / 1280, 6);
+    assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
+    assertClose(pdfViewer.currentScale, 620 / 1280, 6);
     viewport.scrollTop = pdfViewer.getPageView(4).div.offsetTop;
     viewport.dispatchEvent(new Event("scroll"));
     expectVisibleWidth(viewer, 5);
     viewer.setScale(1.25);
-    expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
+    const refresh = mock.method(pdfViewer, "refresh");
     await window.timeoutPromise(150);
-    expect(refresh).not.toHaveBeenCalled();
-    expect(pdfViewer.currentScale).toBe(1.25);
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.equal(pdfViewer.currentScale, 1.25);
   });
 
   it("starts wheel zoom at the scale visible under the pointer during a scroll fit", async () => {
@@ -750,10 +754,10 @@ describe("PDF adaptive width zoom", () => {
         clientY: y,
       }),
     );
-    expect(viewer.zoomMode).toBeNull();
-    expect(pdfViewer.currentScale).toBeCloseTo(target, 6);
+    assert.equal(viewer.zoomMode, null);
+    assertClose(pdfViewer.currentScale, target, 6);
     const after = pdfPoint(viewer, x, y, 1);
-    for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(2);
+    for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 2);
   });
 
   it("keeps the PDF point under the reading line when scrolling across a short sheet", async () => {
@@ -781,10 +785,10 @@ describe("PDF adaptive width zoom", () => {
         (shortPage.getBoundingClientRect().bottom + lastPage.getBoundingClientRect().top) / 2;
       moveReadingLineTo(gap);
       await twoFrames();
-      expect(viewer.getCurrentPage()).toBe(pageNumber);
-      expect(viewer.getViewState().scale).toBe(scale);
-      expect(readingLine()).toBeGreaterThan(shortPage.getBoundingClientRect().bottom);
-      expect(readingLine()).toBeLessThan(lastPage.getBoundingClientRect().top);
+      assert.equal(viewer.getCurrentPage(), pageNumber);
+      assert.equal(viewer.getViewState().scale, scale);
+      assert.ok(readingLine() > shortPage.getBoundingClientRect().bottom);
+      assert.ok(readingLine() < lastPage.getBoundingClientRect().top);
     };
 
     const scrollIntoPage = async (pageNumber, y) => {
@@ -794,8 +798,8 @@ describe("PDF adaptive width zoom", () => {
         pdfPoint(viewer, viewportCenterX(viewport), readingLine(), pageNumber - 1)[1];
       const beforeFit = pdfY();
       await waitForPreset(viewer, "auto-width", pageNumber);
-      expect(viewer.getViewState().scale).not.toBe(scale);
-      expect(Math.abs(pdfY() - beforeFit)).toBeLessThan(2);
+      assert.notEqual(viewer.getViewState().scale, scale);
+      assert.ok(Math.abs(pdfY() - beforeFit) < 2);
     };
 
     await scrollIntoGap(3);
@@ -821,7 +825,7 @@ describe("PDF adaptive width zoom", () => {
     viewport.scrollTop = page.offsetTop + 200;
     viewport.scrollLeft = page.offsetLeft + (page.offsetWidth - viewport.clientWidth) / 2 + 120;
     viewer.pdfViewer.update();
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
 
     const offsetX = () => centerX(page.getBoundingClientRect()) - viewportCenterX(viewport);
     const midpointPdfY = () =>
@@ -837,20 +841,20 @@ describe("PDF adaptive width zoom", () => {
     await twoFrames();
     const { scale } = viewer.getViewState();
     const pixelsPerPoint = (scale * 96) / 72;
-    expect(Math.abs(offsetX())).toBeLessThan(1);
-    expect(Math.abs(midpointPdfY() - beforeY) * pixelsPerPoint).toBeLessThan(1.5);
+    assert.ok(Math.abs(offsetX()) < 1);
+    assert.ok(Math.abs(midpointPdfY() - beforeY) * pixelsPerPoint < 1.5);
 
     const { scrollLeft, scrollTop } = viewport;
-    const zoom = spyOn(viewer.zoomAnimation, "to").and.callThrough();
-    const scroll = spyOn(viewer.scrollAnimation, "by").and.callThrough();
+    const zoom = mock.method(viewer.zoomAnimation, "to");
+    const scroll = mock.method(viewer.scrollAnimation, "by");
     await viewer.executeCommand("fit-to-view");
     await twoFrames();
-    expect(viewer.getViewState().scaleValue).toBe("page-fit");
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
-    expect(viewport.scrollLeft).toBe(scrollLeft);
-    expect(viewport.scrollTop).toBe(scrollTop);
-    expect(zoom).not.toHaveBeenCalled();
-    expect(scroll).not.toHaveBeenCalled();
+    assert.equal(viewer.getViewState().scaleValue, "page-fit");
+    assert.equal(viewer.pdfViewer.currentScale, scale);
+    assert.equal(viewport.scrollLeft, scrollLeft);
+    assert.equal(viewport.scrollTop, scrollTop);
+    assert.equal(zoom.mock.callCount(), 0);
+    assert.equal(scroll.mock.callCount(), 0);
   });
 
   it("leaves each adaptive preset when arrow keys move the PDF horizontally", async () => {
@@ -880,11 +884,11 @@ describe("PDF adaptive width zoom", () => {
       const { scrollLeft, scrollTop } = viewport;
       const event = lumine.keymaps.constructor.buildKeydownEvent(key, { target: viewport });
       lumine.keymaps.handleKeyboardEvent(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
       await conditionPromise(() => (viewport.scrollLeft - scrollLeft) * direction > 1);
-      expect(viewer.getViewState().scaleValue).toBe(String(scale));
-      expect(viewer.pdfViewer.currentScale).toBe(scale);
-      expect(viewport.scrollTop).toBe(scrollTop);
+      assert.equal(viewer.getViewState().scaleValue, String(scale));
+      assert.equal(viewer.pdfViewer.currentScale, scale);
+      assert.equal(viewport.scrollTop, scrollTop);
     }
   });
 
@@ -899,8 +903,8 @@ describe("PDF adaptive width zoom", () => {
       const obsoletePage = await viewer.pdfDocument.getPage(1);
       const { geometry, release } = holdUnvisitedGeometry(viewer, 8);
       const pending = viewer.setAutoWidth({ smooth: true });
-      expect(geometry).toHaveBeenCalledWith(8);
-      geometry.and.callThrough();
+      assertCalledWith(geometry, 8);
+      geometry.mock.restore();
 
       try {
         await supersede(viewer);
@@ -912,7 +916,7 @@ describe("PDF adaptive width zoom", () => {
         release(obsoletePage);
         await pending;
         await twoFrames();
-        expect(viewer.getViewState()).toEqual(state);
+        assert.deepEqual(viewer.getViewState(), state);
       } finally {
         release(obsoletePage);
       }
@@ -921,7 +925,7 @@ describe("PDF adaptive width zoom", () => {
 
   function setMotion(viewer, reduced = false) {
     const native = viewer.zoomAnimation.window.matchMedia.bind(viewer.zoomAnimation.window);
-    spyOn(viewer.zoomAnimation.window, "matchMedia").and.callFake((query) =>
+    mock.method(viewer.zoomAnimation.window, "matchMedia", (query) =>
       query === "(prefers-reduced-motion: reduce)" ? { matches: reduced } : native(query),
     );
   }
@@ -932,7 +936,7 @@ describe("PDF adaptive width zoom", () => {
 
   function useAnimationClock(viewer, animation = viewer.zoomAnimation) {
     const nativeWindow = animation.window;
-    expect(nativeWindow).toBe(viewer.element.ownerDocument.defaultView);
+    assert.equal(nativeWindow, viewer.element.ownerDocument.defaultView);
     let time = 0;
     let nextFrame = 0;
     const frames = new Map();
@@ -950,7 +954,7 @@ describe("PDF adaptive width zoom", () => {
     return {
       frame(timestamp) {
         time = timestamp;
-        expect(frames.size).toBe(1);
+        assert.equal(frames.size, 1);
         const [id, callback] = frames.entries().next().value;
         frames.delete(id);
         callback(time);
@@ -990,44 +994,44 @@ describe("PDF adaptive width zoom", () => {
     await waitForCanvas(page);
     const { canvas } = page;
     const width = page.div.getBoundingClientRect().width;
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
-    const updates = spyOn(page, "update").and.callThrough();
-    const distantUpdates = spyOn(pdfViewer.getPageView(119), "update").and.callThrough();
-    const draw = spyOn(page, "draw").and.callThrough();
+    const refresh = mock.method(pdfViewer, "refresh");
+    const updates = mock.method(page, "update");
+    const distantUpdates = mock.method(pdfViewer.getPageView(119), "update");
+    const draw = mock.method(page, "draw");
     const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.executeCommand("zoom-in");
-      expect(viewer.zoomAnimation.active).toBe(true);
+      assert.equal(viewer.zoomAnimation.active, true);
       let previous = 1;
       for (const time of [30, 75]) {
         clock.frame(time);
         const shown = page.div.getBoundingClientRect().width / width;
-        expect(shown).toBeGreaterThan(previous);
-        expect(shown).toBeLessThan(1.1);
-        expect(viewer.getViewState().scale).toBe(1);
-        expect(page.canvas).toBe(canvas);
+        assert.ok(shown > previous);
+        assert.ok(shown < 1.1);
+        assert.equal(viewer.getViewState().scale, 1);
+        assert.equal(page.canvas, canvas);
         previous = shown;
       }
-      expect(refresh).not.toHaveBeenCalled();
-      expect(updates).not.toHaveBeenCalled();
-      expect(distantUpdates).not.toHaveBeenCalled();
-      expect(draw).not.toHaveBeenCalled();
+      assert.equal(refresh.mock.callCount(), 0);
+      assert.equal(updates.mock.callCount(), 0);
+      assert.equal(distantUpdates.mock.callCount(), 0);
+      assert.equal(draw.mock.callCount(), 0);
       clock.frame(150);
       await finished;
       await waitForCanvas(page);
-      expect(clock.pendingFrames).toBe(0);
+      assert.equal(clock.pendingFrames, 0);
     } finally {
       clock.restore();
     }
-    expect(pdfViewer.currentScale).toBeCloseTo(1.1, 8);
-    expect(viewer.zoomAnimation.active).toBe(false);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(updates).toHaveBeenCalledTimes(1);
-    expect(distantUpdates).toHaveBeenCalledTimes(1);
-    expect(draw).toHaveBeenCalledTimes(1);
-    expect(viewer.getCurrentPage()).toBe(60);
+    assertClose(pdfViewer.currentScale, 1.1, 8);
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(updates.mock.callCount(), 1);
+    assert.equal(distantUpdates.mock.callCount(), 1);
+    assert.equal(draw.mock.callCount(), 1);
+    assert.equal(viewer.getCurrentPage(), 60);
     await viewer.setScale("page-width", { smooth: true });
-    expect(viewer.getViewState().scaleValue).toBe("page-width");
+    assert.equal(viewer.getViewState().scaleValue, "page-width");
   });
 
   it("accumulates wheel bursts and keeps the PDF point under the pointer fixed on both axes", async () => {
@@ -1060,22 +1064,22 @@ describe("PDF adaptive width zoom", () => {
         cancelable: true,
       });
       finished = viewer.handleWheel(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
     }
-    expect(viewer.zoomAnimation.targetScale).toBeCloseTo(2 * Math.exp(0.16), 8);
+    assertClose(viewer.zoomAnimation.targetScale, 2 * Math.exp(0.16), 8);
     await twoFrames();
     const middle = pdfPoint(viewer, x, y);
-    expect(Math.abs(middle[0] - before[0])).toBeLessThan(0.8);
-    expect(Math.abs(middle[1] - before[1])).toBeLessThan(0.8);
+    assert.ok(Math.abs(middle[0] - before[0]) < 0.8);
+    assert.ok(Math.abs(middle[1] - before[1]) < 0.8);
     await finished;
     const after = pdfPoint(viewer, x, y);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(2 * Math.exp(0.16), 8);
-    expect(Math.abs(after[0] - before[0])).toBeLessThan(0.8);
-    expect(Math.abs(after[1] - before[1])).toBeLessThan(0.8);
-    expect(viewer.viewport.scrollLeft).toBeGreaterThan(startLeft);
-    expect(viewer.viewport.scrollTop).toBeGreaterThan(startTop);
-    expect(renderedPages.size).toBeLessThan(5);
-    expect(viewer.pagesElement.querySelectorAll("canvas").length).toBeLessThan(6);
+    assertClose(viewer.pdfViewer.currentScale, 2 * Math.exp(0.16), 8);
+    assert.ok(Math.abs(after[0] - before[0]) < 0.8);
+    assert.ok(Math.abs(after[1] - before[1]) < 0.8);
+    assert.ok(viewer.viewport.scrollLeft > startLeft);
+    assert.ok(viewer.viewport.scrollTop > startTop);
+    assert.ok(renderedPages.size < 5);
+    assert.ok(viewer.pagesElement.querySelectorAll("canvas").length < 6);
   });
 
   it("retargets from the visible scale around the new pointer without an intermediate refresh", async () => {
@@ -1092,7 +1096,7 @@ describe("PDF adaptive width zoom", () => {
     const rect = viewport.getBoundingClientRect();
     const x = rect.left + 400;
     const y = rect.top + 280;
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    const refresh = mock.method(pdfViewer, "refresh");
     const clock = useAnimationClock(viewer);
     try {
       const finished = viewer.zoomBy(1.25, [rect.left + 130, rect.top + 120]);
@@ -1101,21 +1105,21 @@ describe("PDF adaptive width zoom", () => {
       const before = pdfPoint(viewer, x, y, 59);
       const expectAnchored = () => {
         const after = pdfPoint(viewer, x, y, 59);
-        for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+        for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 0.8);
       };
 
-      expect(viewer.zoomBy(1.1, [x, y])).toBe(finished);
-      expect(viewer.zoomAnimation.targetScale).toBeCloseTo(1.375, 8);
-      expect(page.div.getBoundingClientRect().width).toBe(firstWidth);
+      assert.equal(viewer.zoomBy(1.1, [x, y]), finished);
+      assertClose(viewer.zoomAnimation.targetScale, 1.375, 8);
+      assert.equal(page.div.getBoundingClientRect().width, firstWidth);
       clock.frame(55);
-      expect(page.div.getBoundingClientRect().width).toBeGreaterThan(firstWidth);
+      assert.ok(page.div.getBoundingClientRect().width > firstWidth);
       expectAnchored();
-      expect(refresh).not.toHaveBeenCalled();
+      assert.equal(refresh.mock.callCount(), 0);
       clock.frame(195);
       await finished;
       expectAnchored();
-      expect(pdfViewer.currentScale).toBeCloseTo(1.375, 8);
-      expect(refresh).toHaveBeenCalledTimes(1);
+      assertClose(pdfViewer.currentScale, 1.375, 8);
+      assert.equal(refresh.mock.callCount(), 1);
     } finally {
       clock.restore();
     }
@@ -1137,17 +1141,17 @@ describe("PDF adaptive width zoom", () => {
       const finished = viewer.zoomBy(1.5, [x, y]);
       clock.frame(45);
       const shown = page.div.getBoundingClientRect().width / width;
-      expect(shown).toBeGreaterThan(1);
-      expect(shown).toBeLessThan(1.5);
+      assert.ok(shown > 1);
+      assert.ok(shown < 1.5);
       const wheel = new WheelEvent("wheel", { deltaY: 40, cancelable: true });
       viewer.handleWheel(wheel);
-      expect(wheel.defaultPrevented).toBe(false);
-      expect(clock.pendingFrames).toBe(0);
+      assert.equal(wheel.defaultPrevented, false);
+      assert.equal(clock.pendingFrames, 0);
       await finished;
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(shown, 5);
-      expect(getComputedStyle(viewer.pagesElement).transform).toBe("none");
+      assertClose(viewer.pdfViewer.currentScale, shown, 5);
+      assert.equal(getComputedStyle(viewer.pagesElement).transform, "none");
       const after = pdfPoint(viewer, x, y);
-      for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+      for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 0.8);
     } finally {
       clock.restore();
     }
@@ -1172,7 +1176,7 @@ describe("PDF adaptive width zoom", () => {
       for (const time of [80, 150]) {
         clock.frame(time);
         const after = pdfPoint(viewer, ...origin());
-        for (const axis of [0, 1]) expect(Math.abs(after[axis] - before[axis])).toBeLessThan(0.8);
+        for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 0.8);
       }
       await finished;
     } finally {
@@ -1194,11 +1198,11 @@ describe("PDF adaptive width zoom", () => {
     try {
       const finished = viewer.setScale(0.1, { smooth: true });
       clock.frame(120);
-      expect(anchors().length).toBeGreaterThan(original.length);
+      assert.ok(anchors().length > original.length);
       viewer.setScale(1);
       await finished;
-      expect(anchors()).toEqual(original);
-      expect(viewer.previewScale).toBeNull();
+      assert.deepEqual(anchors(), original);
+      assert.equal(viewer.previewScale, null);
     } finally {
       clock.restore();
     }
@@ -1245,7 +1249,7 @@ describe("PDF adaptive width zoom", () => {
         Math.abs(centerX(narrow.getBoundingClientRect()) - viewportCenterX(viewer.viewport)) < 1,
       "the narrow opening page is still on screen",
     );
-    expect(viewer.getCurrentPage()).toBe(1);
+    assert.equal(viewer.getCurrentPage(), 1);
   });
 
   it("keeps mixed-width pages aligned while zooming past the pane width and panning", async () => {
@@ -1255,7 +1259,8 @@ describe("PDF adaptive width zoom", () => {
     const narrow = viewer.pdfViewer.getPageView(0).div;
     const wide = viewer.pdfViewer.getPageView(1).div;
     const expectAligned = () => {
-      expect(centerX(narrow.getBoundingClientRect())).toBeCloseTo(
+      assertClose(
+        centerX(narrow.getBoundingClientRect()),
         centerX(wide.getBoundingClientRect()),
         0,
       );
@@ -1265,15 +1270,15 @@ describe("PDF adaptive width zoom", () => {
     const end = 0.35;
     viewer.setScale(start);
     await viewer.goToPage(2);
-    expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+    assert.equal(viewport.scrollWidth, viewport.clientWidth);
     expectAligned();
     const x = viewportCenterX(viewport) - 125;
     const y = wide.getBoundingClientRect().top + 35;
     const before = pdfPoint(viewer, x, y, 1);
     const expectAnchored = () => {
       const [pdfX, pdfY] = pdfPoint(viewer, x, y, 1);
-      expect(Math.abs(pdfX - before[0])).toBeLessThan(2);
-      expect(Math.abs(pdfY - before[1])).toBeLessThan(2);
+      assert.ok(Math.abs(pdfX - before[0]) < 2);
+      assert.ok(Math.abs(pdfY - before[1]) < 2);
     };
 
     const clock = useAnimationClock(viewer);
@@ -1290,7 +1295,7 @@ describe("PDF adaptive width zoom", () => {
       clock.frame(10);
       expectAligned();
       clock.frame(50);
-      expect(viewport.scrollWidth).toBeGreaterThan(viewport.clientWidth);
+      assert.ok(viewport.scrollWidth > viewport.clientWidth);
       expectAligned();
       expectAnchored();
       clock.frame(150);
@@ -1303,13 +1308,13 @@ describe("PDF adaptive width zoom", () => {
 
     const left = viewport.scrollLeft;
     await viewer.executeCommand("scroll-right");
-    expect(viewport.scrollLeft).toBeGreaterThan(left);
+    assert.ok(viewport.scrollLeft > left);
     expectAligned();
     const pannedLeft = viewport.scrollLeft;
     const top = viewport.scrollTop;
     await viewer.executeCommand("scroll-up");
-    expect(viewport.scrollTop).toBeLessThan(top);
-    expect(viewport.scrollLeft).toBe(pannedLeft);
+    assert.ok(viewport.scrollTop < top);
+    assert.equal(viewport.scrollLeft, pannedLeft);
     expectAligned();
   });
 
@@ -1325,8 +1330,9 @@ describe("PDF adaptive width zoom", () => {
       await viewer.goToPage(2);
       viewport.scrollLeft = 0;
       await twoFrames();
-      expect(narrow.getBoundingClientRect().left).toBeGreaterThan(
-        viewport.getBoundingClientRect().left + viewport.clientWidth,
+      assert.ok(
+        narrow.getBoundingClientRect().left >
+          viewport.getBoundingClientRect().left + viewport.clientWidth,
       );
 
       await reveal(viewer);
@@ -1350,14 +1356,14 @@ describe("PDF adaptive width zoom", () => {
     await twoFrames();
 
     const target = viewer.pdfViewer.getPageView(7);
-    expect(target.pdfPage).toBeFalsy();
+    assert.ok(!target.pdfPage);
     viewer.viewport.scrollLeft = 137;
     await viewer.goToPage(8);
     await conditionPromise(
       () => Boolean(target.pdfPage) && viewer.getCurrentPage() === 8,
       "the wide destination page is loaded and visible",
     );
-    expect(viewer.viewport.scrollLeft).toBe(137);
+    assert.equal(viewer.viewport.scrollLeft, 137);
   });
 
   it("restores the mixed-width scroll origin when a different page supplies the toolbar number", async () => {
@@ -1370,13 +1376,13 @@ describe("PDF adaptive width zoom", () => {
     viewer.pdfViewer.update();
 
     const saved = viewer.captureView();
-    expect(saved.page).toBe(2);
-    expect(saved.positionPage).toBe(1);
+    assert.equal(saved.page, 2);
+    assert.equal(saved.positionPage, 1);
     const { scrollLeft, scrollTop } = viewport;
     function expectRestored(restored) {
-      expect(restored.getCurrentPage()).toBe(2);
-      expect(Math.abs(restored.viewport.scrollLeft - scrollLeft)).toBeLessThan(1);
-      expect(Math.abs(restored.viewport.scrollTop - scrollTop)).toBeLessThan(1);
+      assert.equal(restored.getCurrentPage(), 2);
+      assert.ok(Math.abs(restored.viewport.scrollLeft - scrollLeft) < 1);
+      assert.ok(Math.abs(restored.viewport.scrollTop - scrollTop) < 1);
     }
 
     await viewer.reload();
@@ -1401,22 +1407,23 @@ describe("PDF adaptive width zoom", () => {
       for (let time = 15; time < 150; time += 15) {
         clock.frame(time);
         const shown = (0.5 * page.div.getBoundingClientRect().width) / width;
-        expect(shown).toBeCloseTo(viewer.previewScale, 5);
+        assertClose(shown, viewer.previewScale, 5);
         scales.push(shown);
       }
       clock.frame(150);
       await finished;
       scales.push(viewer.pdfViewer.currentScale);
-      expect(clock.pendingFrames).toBe(0);
+      assert.equal(clock.pendingFrames, 0);
     } finally {
       clock.restore();
     }
-    expect(scales.length).toBeGreaterThan(5);
-    expect(new Set(scales).size).toBe(scales.length);
-    expect(
+    assert.ok(scales.length > 5);
+    assert.equal(new Set(scales).size, scales.length);
+    assert.equal(
       scales.slice(0, -1).some((scale) => Math.abs(scale * 100 - Math.round(scale * 100)) > 1e-5),
-    ).toBe(true);
-    expect(scales.at(-1)).toBe(0.55);
+      true,
+    );
+    assert.equal(scales.at(-1), 0.55);
   });
 
   it("finishes a fit animation through scrollbar changes without cancellation or a final scale jump", async () => {
@@ -1426,7 +1433,7 @@ describe("PDF adaptive width zoom", () => {
     await twoFrames();
     const interrupted = [];
     const cancel = viewer.zoomAnimation.cancel.bind(viewer.zoomAnimation);
-    spyOn(viewer.zoomAnimation, "cancel").and.callFake((options) => {
+    mock.method(viewer.zoomAnimation, "cancel", (options) => {
       if (viewer.zoomAnimation.active) interrupted.push(viewer.pdfViewer.currentScale);
       return cancel(options);
     });
@@ -1442,9 +1449,9 @@ describe("PDF adaptive width zoom", () => {
       const lastWidth = page.div.getBoundingClientRect().width;
       clock.frame(150);
       await fitting;
-      expect(interrupted).toEqual([]);
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(target, 8);
-      expect(Math.abs(page.div.getBoundingClientRect().width - lastWidth)).toBeLessThan(2);
+      assert.deepEqual(interrupted, []);
+      assertClose(viewer.pdfViewer.currentScale, target, 8);
+      assert.ok(Math.abs(page.div.getBoundingClientRect().width - lastWidth) < 2);
     } finally {
       clock.restore();
     }
@@ -1459,7 +1466,7 @@ describe("PDF adaptive width zoom", () => {
     viewer.adaptiveZoom.schedule();
     const pending = viewer.setAutoWidth({ smooth: true });
     await Promise.resolve();
-    expect(viewer.zoomAnimation.active).toBe(true);
+    assert.equal(viewer.zoomAnimation.active, true);
     await pending;
     await waitForWidth(viewer);
   });
@@ -1472,11 +1479,11 @@ describe("PDF adaptive width zoom", () => {
     try {
       const fitting = viewer.executeCommand("fit-to-view");
       clock.frame(30);
-      expect(viewer.zoomAnimation.active).toBe(true);
+      assert.equal(viewer.zoomAnimation.active, true);
       viewer.handleWheel(new WheelEvent("wheel", { deltaY: -50 }));
       await fitting;
       await waitForPreset(viewer, "page-fit");
-      expect(viewer.zoomAnimation.active).toBe(false);
+      assert.equal(viewer.zoomAnimation.active, false);
     } finally {
       clock.restore();
     }
@@ -1484,12 +1491,12 @@ describe("PDF adaptive width zoom", () => {
 
   it("keeps an explicit zoom link on an existing PDF after the pane resizes", async () => {
     const viewer = await open(650, 500, { pages: 3 });
-    expect(viewer.getViewState().zoomMode).toBe("auto-width");
+    assert.equal(viewer.getViewState().zoomMode, "auto-width");
     await viewer.applyHash("#page=2&zoom=35");
     viewer.element.style.width = "280px";
     await twoFrames();
-    expect(viewer.getViewState().zoomMode).toBeNull();
-    expect(viewer.getViewState().scale).toBeCloseTo(0.35, 8);
+    assert.equal(viewer.getViewState().zoomMode, null);
+    assertClose(viewer.getViewState().scale, 0.35, 8);
   });
 
   it("honors reduced motion and leaves ordinary scrolling alone", async () => {
@@ -1497,15 +1504,15 @@ describe("PDF adaptive width zoom", () => {
     setMotion(viewer, true);
     viewer.setScale(1);
     await viewer.executeCommand("zoom-in");
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.1, 8);
-    expect(viewer.zoomAnimation.active).toBe(false);
-    expect(viewer.zoomAnimation.frame).toBeNull();
+    assertClose(viewer.pdfViewer.currentScale, 1.1, 8);
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(viewer.zoomAnimation.frame, null);
     const ordinary = new WheelEvent("wheel", { deltaY: 40, cancelable: true });
     viewer.handleWheel(ordinary);
-    expect(ordinary.defaultPrevented).toBe(false);
+    assert.equal(ordinary.defaultPrevented, false);
     const loading = new WheelEvent("wheel", { ctrlKey: true, deltaY: 40, cancelable: true });
     viewer.handleWheel.call({ pdfDocument: null }, loading);
-    expect(loading.defaultPrevented).toBe(false);
+    assert.equal(loading.defaultPrevented, false);
   });
 
   it("cancels animation on manual scale, page changes, reload and destruction", async () => {
@@ -1516,22 +1523,22 @@ describe("PDF adaptive width zoom", () => {
     viewer.setScale(0.75);
     await manual;
     await twoFrames();
-    expect(viewer.pdfViewer.currentScale).toBe(0.75);
+    assert.equal(viewer.pdfViewer.currentScale, 0.75);
     const navigating = viewer.executeCommand("zoom-in");
     viewer.goToPage(2);
     await navigating;
-    expect(viewer.zoomAnimation.active).toBe(false);
+    assert.equal(viewer.zoomAnimation.active, false);
     const reloading = viewer.setScale(2, { smooth: true });
     const reload = viewer.reload();
     await Promise.all([reloading, reload]);
-    expect(viewer.zoomAnimation.active).toBe(false);
+    assert.equal(viewer.zoomAnimation.active, false);
     const scale = viewer.pdfViewer.currentScale;
     await twoFrames();
-    expect(viewer.pdfViewer.currentScale).toBe(scale);
+    assert.equal(viewer.pdfViewer.currentScale, scale);
     const retiring = viewer.setScale(3, { smooth: true });
     await viewer.destroy();
     await retiring;
-    expect(viewer.zoomAnimation.active).toBe(false);
-    expect(viewer.zoomAnimation.frame).toBeNull();
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(viewer.zoomAnimation.frame, null);
   });
 });

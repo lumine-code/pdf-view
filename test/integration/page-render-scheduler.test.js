@@ -1,13 +1,17 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF text layers during rapid scrolling", () => {
+  let mock;
   let directory, viewer, scheduler, page;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    mock = t.mock;
+
     const main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-layers-"));
     const file = path.join(directory, "sheets.pdf");
@@ -16,7 +20,7 @@ describe("PDF text layers during rapid scrolling", () => {
     const label = "PDF integration page 6";
     pdf.write("https://example.org/6".padEnd(label.length), pdf.indexOf(label), "ascii");
     fs.writeFileSync(file, pdf);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
     viewer = main.createViewer(file, "", { scaleValue: 1 });
     viewer.element.style.cssText = "position:absolute;width:1000px;height:720px;top:0;left:0";
     await lumine.workspace.open(viewer);
@@ -49,19 +53,19 @@ describe("PDF text layers during rapid scrolling", () => {
 
   async function pauseAtLink() {
     // Hold the quiet period across arbitrary renderer/worker latencies.
-    const settle = spyOn(scheduler, "reset").and.stub();
+    const settle = mock.method(scheduler, "reset", () => {});
     scrollTo(page);
     await conditionPromise(() => scheduler.pending.has(page.textLayer), "deferred PDF text");
-    settle.and.callThrough();
-    expect(page.canvas.isConnected).toBeTrue();
-    expect(page.div.querySelector(".textLayer")).toBeNull();
+    settle.mock.restore();
+    assert.equal(page.canvas.isConnected, true);
+    assert.equal(page.div.querySelector(".textLayer"), null);
   }
 
   it("only preloads one neighbor in the direction of rapid movement", async () => {
     const pages = Array.from({ length: 5 }, (_, index) => ({ id: index + 1 }));
     const viewport = { scrollTop: 0, clientHeight: 700 };
     const pending = Promise.withResolvers();
-    const getPage = jasmine.createSpy("getPage").and.returnValue(pending.promise);
+    const getPage = mock.fn(() => pending.promise);
     const queue = new scheduler.constructor({
       pdfDocument: { getPage },
       pdfViewer: { getPageView: (index) => pages[index] },
@@ -72,21 +76,27 @@ describe("PDF text layers during rapid scrolling", () => {
       viewport.scrollTop = 20;
       queue.didScroll(16);
       queue.prepare(pages[1]);
-      expect(getPage).not.toHaveBeenCalled();
+      assert.equal(getPage.mock.callCount(), 0);
       viewport.scrollTop = 500;
       queue.didScroll(32);
       queue.prepare(pages[1]);
       queue.prepare(pages[2]);
-      expect(getPage).toHaveBeenCalledOnceWith(3);
+      assert.deepEqual(
+        getPage.mock.calls.map((call) => call.arguments),
+        [[3]],
+      );
       pending.reject(new Error("Page not available"));
       await window.flushMicrotasks();
-      getPage.and.resolveTo({});
+      getPage.mock.mockImplementation(async () => ({}));
       viewport.scrollTop = 100;
       queue.didScroll(48);
       queue.prepare(pages[0]);
       queue.prepare(pages[1]);
-      expect(getPage.calls.allArgs()).toEqual([[3], [1]]);
-      expect(pages[0].pdfPage).toBeUndefined();
+      assert.deepEqual(
+        getPage.mock.calls.map((call) => call.arguments),
+        [[3], [1]],
+      );
+      assert.equal(pages[0].pdfPage, undefined);
     } finally {
       queue.reset();
     }
@@ -102,28 +112,28 @@ describe("PDF text layers during rapid scrolling", () => {
     );
     const text = page.div.querySelector(".textLayer span");
     document.getSelection().selectAllChildren(text);
-    expect(viewer.getSelectedText().trim()).toBe("https://example.org/6");
+    assert.equal(viewer.getSelectedText().trim(), "https://example.org/6");
     document.getSelection().removeAllRanges();
     await viewer.getSearchAdapter().search({ findPattern: "example.org" });
     await conditionPromise(() => page.div.querySelector(".highlight"), "deferred text highlight");
-    expect(page.canvas).toBe(canvas);
-    expect(scheduler.pending.size).toBe(0);
+    assert.equal(page.canvas, canvas);
+    assert.equal(scheduler.pending.size, 0);
   });
 
   it("does not defer a single jump or text needed by an active search", async () => {
     viewer.viewport.scrollTop = page.div.offsetTop;
     viewer.viewport.dispatchEvent(new Event("scroll"));
-    expect(scheduler.timer).toBeNull();
+    assert.equal(scheduler.timer, null);
     await viewer.getSearchAdapter().search({ findPattern: "integration" });
     const target = viewer.pdfViewer.getPageView(13);
-    const settle = spyOn(scheduler, "reset").and.stub();
+    const settle = mock.method(scheduler, "reset", () => {});
     scrollTo(target);
     await conditionPromise(
       () => target.div.querySelector(".highlight"),
       "highlight during a fling",
     );
-    expect(scheduler.pending.size).toBe(0);
-    settle.and.callThrough();
+    assert.equal(scheduler.pending.size, 0);
+    settle.mock.restore();
   });
 
   it("resumes a visible layer even when rapid input continues", async () => {
@@ -134,32 +144,32 @@ describe("PDF text layers during rapid scrolling", () => {
       viewer.viewport.scrollTop = page.div.offsetTop + (i % 2) * 400;
       scheduler.didScroll(start + i * 50);
     }
-    expect(scheduler.pending.has(page.textLayer)).toBeFalse();
+    assert.equal(scheduler.pending.has(page.textLayer), false);
     await conditionPromise(() => page.div.querySelector(".endOfContent"), "live text at the stop");
   });
 
   it("resumes the visible page first and drains the rest across frames", async () => {
-    const settle = spyOn(scheduler, "reset").and.stub();
+    const settle = mock.method(scheduler, "reset", () => {});
     scrollTo(page);
     await conditionPromise(
       () => scheduler.pending.has(page.textLayer) && scheduler.pending.size >= 2,
       "deferred visible page and its neighbor",
     );
     const count = scheduler.pending.size;
-    settle.and.callThrough();
+    settle.mock.restore();
     scheduler.reset();
-    expect(scheduler.pending.has(page.textLayer)).toBeFalse();
-    expect(scheduler.pending.size).toBe(count - 1);
-    expect(scheduler.frame.pending).toBeTrue();
+    assert.equal(scheduler.pending.has(page.textLayer), false);
+    assert.equal(scheduler.pending.size, count - 1);
+    assert.equal(scheduler.frame.pending, true);
     await window.waitForFrames(() => scheduler.pending.size === 0, {
       description: "the text queue to drain",
     });
-    expect(scheduler.frame.pending).toBeFalse();
+    assert.equal(scheduler.frame.pending, false);
   });
 
   it("automatically releases waiting layers at rest and does not revisit them after a reload", async () => {
     scrollTo(page);
-    expect(scheduler.timer).not.toBeNull();
+    assert.notEqual(scheduler.timer, null);
     await conditionPromise(
       () => scheduler.timer == null && page.div.querySelector(".endOfContent"),
       "automatic text layer release",
@@ -172,27 +182,27 @@ describe("PDF text layers during rapid scrolling", () => {
       () => viewer.pagesElement.querySelector(".textLayer .endOfContent"),
       "text layer of the replacement document",
     );
-    expect(previous.div.isConnected).toBeFalse();
-    expect(page.div.isConnected).toBeFalse();
-    expect(scheduler.pending.size).toBe(0);
-    expect(viewer.pdfViewer.getPageView(14)).not.toBe(page);
+    assert.equal(previous.div.isConnected, false);
+    assert.equal(page.div.isConnected, false);
+    assert.equal(scheduler.pending.size, 0);
+    assert.notEqual(viewer.pdfViewer.getPageView(14), page);
   });
 
   it("discards deferred work when the page buffer evicts a sheet", async () => {
     await pauseAtLink();
     const retired = page.textLayer;
-    const stream = spyOn(retired.pdfPage, "streamTextContent").and.callThrough();
+    const stream = mock.method(retired.pdfPage, "streamTextContent");
     page.destroy();
-    expect(scheduler.pending.has(retired)).toBeFalse();
+    assert.equal(scheduler.pending.has(retired), false);
     scheduler.reset();
     await window.flushMicrotasks();
-    expect(stream).not.toHaveBeenCalled();
-    expect(retired.div.isConnected).toBeFalse();
+    assert.equal(stream.mock.callCount(), 0);
+    assert.equal(retired.div.isConnected, false);
   });
 
   it("does not render a stale viewport after Ctrl+wheel interrupts rapid scrolling", async () => {
     await pauseAtLink();
-    const render = spyOn(page.textLayer.pdfPage, "streamTextContent").and.callThrough();
+    const render = mock.method(page.textLayer.pdfPage, "streamTextContent");
     const bounds = viewer.viewport.getBoundingClientRect();
     await viewer.handleWheel(
       new WheelEvent("wheel", {
@@ -204,17 +214,17 @@ describe("PDF text layers during rapid scrolling", () => {
       }),
     );
     await conditionPromise(() => page.div.querySelector(".endOfContent"), "zoomed selectable text");
-    expect(page.div.querySelectorAll(".textLayer").length).toBe(1);
-    expect(scheduler.pending.size).toBe(0);
-    expect(render).toHaveBeenCalledTimes(1);
+    assert.equal(page.div.querySelectorAll(".textLayer").length, 1);
+    assert.equal(scheduler.pending.size, 0);
+    assert.equal(render.mock.callCount(), 1);
   });
 
   it("releases deferred work during teardown without starting extraction", async () => {
     await pauseAtLink();
-    const stream = spyOn(page.textLayer.pdfPage, "streamTextContent").and.callThrough();
+    const stream = mock.method(page.textLayer.pdfPage, "streamTextContent");
     await viewer.destroy();
-    expect(scheduler.pending.size).toBe(0);
-    expect(scheduler.timer).toBeNull();
-    expect(stream).not.toHaveBeenCalled();
+    assert.equal(scheduler.pending.size, 0);
+    assert.equal(scheduler.timer, null);
+    assert.equal(stream.mock.callCount(), 0);
   });
 });

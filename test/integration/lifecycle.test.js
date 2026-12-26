@@ -1,14 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose, assertCalledWith } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Emitter, CompositeDisposable, Disposable } = require("lumine");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF viewer ownership and service lifetimes", () => {
   let main, directory, file, subscriptions, observations;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-native-lifetime-"));
     file = path.join(directory, "document.pdf");
     fs.writeFileSync(file, createPdf({ pages: 3 }));
@@ -16,7 +18,7 @@ describe("PDF viewer ownership and service lifetimes", () => {
     observations = new Set();
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -58,11 +60,11 @@ describe("PDF viewer ownership and service lifetimes", () => {
     await lumine.workspace.open(viewer);
     await viewer.whenReady();
     viewer.setScale(2);
-    expect(viewer.getCurrentPage()).toBe(1);
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:scroll-step-down")).toBeFalse();
-    expect(lumine.commands.canDispatch(viewer.viewport, "pdf-view:next-page")).toBeTrue();
+    assert.equal(viewer.getCurrentPage(), 1);
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:scroll-step-down"), false);
+    assert.equal(lumine.commands.canDispatch(viewer.viewport, "pdf-view:next-page"), true);
     await lumine.commands.dispatch(viewer.viewport, "pdf-view:next-page");
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
   });
 
   function buildService() {
@@ -116,20 +118,22 @@ describe("PDF viewer ownership and service lifetimes", () => {
     viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
     await lumine.workspace.open(viewer);
     await viewer.whenReady();
-    expect(viewer.getCurrentPage()).toBe(2);
-    expect(viewer.pdfViewer.currentScale).toBeCloseTo(1.25, 5);
-    expect(viewer.pdfViewer.pagesRotation).toBe(90);
-    expect(viewer.element.querySelector("iframe")).toBeNull();
+    assert.equal(viewer.getCurrentPage(), 2);
+    assertClose(viewer.pdfViewer.currentScale, 1.25, 5);
+    assert.equal(viewer.pdfViewer.pagesRotation, 90);
+    assert.equal(viewer.element.querySelector("iframe"), null);
   });
 
-  it("tracks a split copy in commands, adapters, viewer observers and package teardown", async () => {
+  it("tracks a split copy in commands, adapters, viewer observers and package teardown", async ({
+    mock,
+  }) => {
     const original = createViewer();
     original.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
     await lumine.workspace.open(original);
     await original.whenReady();
     original.goToPage(2);
     original.setScale(1.25);
-    const observed = jasmine.createSpy("observe viewers");
+    const observed = mock.fn();
     const viewers = main.viewers;
     subscriptions.add(main.observeViewers(observed));
     const result = await lumine.workspace.copyPaneItem(original, { splitDirection: "right" });
@@ -138,22 +142,22 @@ describe("PDF viewer ownership and service lifetimes", () => {
     copy.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
     copy.layoutChanged();
     await copy.whenReady();
-    expect(copy).not.toBe(original);
-    expect(copy.pdfDocument).not.toBe(original.pdfDocument);
-    expect(copy.getCurrentPage()).toBe(2);
-    expect(copy.pdfViewer.currentScale).toBeCloseTo(1.25, 2);
-    expect(viewers.has(copy)).toBe(true);
-    expect(observed).toHaveBeenCalledWith(copy);
-    expect(main.viewerForTarget(copy.viewport)).toBe(copy);
-    expect(main.provideNavigationAdapter().handlesItem(copy)).toBe(true);
-    expect(main.provideSearchAdapter().handlesItem(copy)).toBe(true);
-    expect(copy.getSyncTex).toEqual(jasmine.any(Function));
+    assert.notEqual(copy, original);
+    assert.notEqual(copy.pdfDocument, original.pdfDocument);
+    assert.equal(copy.getCurrentPage(), 2);
+    assertClose(copy.pdfViewer.currentScale, 1.25, 2);
+    assert.equal(viewers.has(copy), true);
+    assertCalledWith(observed, copy);
+    assert.equal(main.viewerForTarget(copy.viewport), copy);
+    assert.equal(main.provideNavigationAdapter().handlesItem(copy), true);
+    assert.equal(main.provideSearchAdapter().handlesItem(copy), true);
+    assert.equal(typeof copy.getSyncTex, "function");
     await lumine.packages.deactivatePackage("pdf-view");
-    expect(copy.destroyed).toBe(true);
-    expect(viewers.size).toBe(0);
+    assert.equal(copy.destroyed, true);
+    assert.equal(viewers.size, 0);
   });
 
-  it("rebinds automatic fitting to the window that owns a detached PDF pane", async () => {
+  it("rebinds automatic fitting to the window that owns a detached PDF pane", async ({ mock }) => {
     const workspace = lumine.workspace;
     const viewer = createViewer();
     viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
@@ -161,27 +165,27 @@ describe("PDF viewer ownership and service lifetimes", () => {
     await viewer.whenReady();
     viewer.setScale("page-width");
     const originalObserver = viewer.resizeObserver;
-    const disconnectOriginal = spyOn(originalObserver, "disconnect").and.callThrough();
+    const disconnectOriginal = mock.method(originalObserver, "disconnect");
     try {
       const extra = await workspace.detachPane(workspace.paneForItem(viewer));
       const extraWindow = extra.getDOMWindow();
-      expect(viewer.element.ownerDocument).toBe(extra.getDocument());
-      expect(disconnectOriginal).toHaveBeenCalled();
-      expect(viewer.resizeObserver instanceof extraWindow.ResizeObserver).toBeTrue();
-      const removeResize = spyOn(extraWindow, "removeEventListener").and.callThrough();
+      assert.equal(viewer.element.ownerDocument, extra.getDocument());
+      assert.ok(disconnectOriginal.mock.callCount() > 0);
+      assert.equal(viewer.resizeObserver instanceof extraWindow.ResizeObserver, true);
+      const removeResize = mock.method(extraWindow, "removeEventListener");
       // The window event must refit without waiting for observer delivery or scrolling.
       viewer.resizeObserver.disconnect();
       viewer.element.style.width = "430px";
       extraWindow.dispatchEvent(new extraWindow.Event("resize"));
       const page = await viewer.pdfDocument.getPage(viewer.getCurrentPage());
       const width = page.getViewport({ scale: 96 / 72 }).width;
-      expect(viewer.pdfViewer.currentScale).toBeCloseTo(viewer.viewport.clientWidth / width, 5);
-      expect(viewer.captureView().scaleValue).toBe("page-width");
+      assertClose(viewer.pdfViewer.currentScale, viewer.viewport.clientWidth / width, 5);
+      assert.equal(viewer.captureView().scaleValue, "page-width");
 
       await workspace.attachWindow(extra);
-      expect(viewer.element.ownerDocument).toBe(document);
-      expect(viewer.resizeObserver instanceof window.ResizeObserver).toBeTrue();
-      expect(removeResize).toHaveBeenCalledWith("resize", viewer.onWindowResize);
+      assert.equal(viewer.element.ownerDocument, document);
+      assert.equal(viewer.resizeObserver instanceof window.ResizeObserver, true);
+      assertCalledWith(removeResize, "resize", viewer.onWindowResize);
     } finally {
       await workspace.discardEditorWindows();
     }
@@ -194,99 +198,101 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const second = main.consumePdfBuildProvider(service);
     subscriptions.add(first, second);
     const job = service.start("document");
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     first.dispose();
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     service.finish(job);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
     second.dispose();
   });
 
-  it("keeps refresh paused until a provider finishes all work on that PDF", () => {
+  it("keeps refresh paused until a provider finishes all work on that PDF", ({ mock }) => {
     const viewer = createViewer();
-    const refresh = spyOn(viewer, "scheduleRefresh");
+    const refresh = mock.method(viewer, "scheduleRefresh", () => {});
     const service = buildService();
     subscriptions.add(main.consumePdfBuildProvider(service));
     const unrelated = service.start("unrelated", [path.join(directory, "elsewhere.pdf")]);
-    expect(viewer.builds.size).toBe(0);
-    expect(refresh).not.toHaveBeenCalled();
+    assert.equal(viewer.builds.size, 0);
+    assert.equal(refresh.mock.callCount(), 0);
     const first = service.start("latex-custom-output");
     const second = service.start("typst-custom-output");
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     service.change(first, { state: "collecting" });
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     service.finish(first, "failed");
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     service.finish(unrelated);
-    expect(viewer.builds.size).toBe(1);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    assert.equal(viewer.builds.size, 1);
+    assert.equal(refresh.mock.callCount(), 1);
     service.finish(second, "cancelled");
-    expect(viewer.builds.size).toBe(0);
-    expect(refresh).toHaveBeenCalledTimes(2);
+    assert.equal(viewer.builds.size, 0);
+    assert.equal(refresh.mock.callCount(), 2);
   });
 
-  it("keeps observing the selected PDF while the provider has a live service edge", async () => {
+  it("keeps observing the selected PDF while the provider has a live service edge", async ({
+    mock,
+  }) => {
     const viewer = createViewer();
     const service = buildService();
-    const query = spyOn(service, "isBuilding").and.callThrough();
+    const query = mock.method(service, "isBuilding");
     const activityReports = [];
     service.observeBuilding = (pdfPath, callback) => {
-      const dispose = jasmine.createSpy("dispose output observation");
+      const dispose = mock.fn();
       activityReports.push({ pdfPath, callback, dispose });
       return new Disposable(dispose);
     };
     const first = main.consumePdfBuildProvider(service);
     const second = main.consumePdfBuildProvider(service);
     subscriptions.add(first, second);
-    expect(activityReports.length).toBe(1);
-    expect(activityReports[0].pdfPath).toBe(file);
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(activityReports.length, 1);
+    assert.equal(activityReports[0].pdfPath, file);
+    assert.equal(viewer.builds.size, 1);
     const original = activityReports[0];
     original.callback(false);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
     const local = service.start("local");
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
     original.callback(true);
     first.dispose();
-    expect(original.dispose).not.toHaveBeenCalled();
+    assert.equal(original.dispose.mock.callCount(), 0);
     service.finish(local);
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     original.callback(false);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
 
     const other = path.join(directory, "other.pdf");
     viewer.setPath(other);
-    expect(original.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(original.dispose.mock.callCount(), 1);
     const replacement = activityReports[1];
-    expect(replacement.pdfPath).toBe(other);
+    assert.equal(replacement.pdfPath, other);
     replacement.callback(false);
     original.callback(true);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
     const copy = viewer.copy();
     observations.add(copy.fileObservation);
     const copied = activityReports[2];
-    expect(copied.pdfPath).toBe(other);
+    assert.equal(copied.pdfPath, other);
     await copy.destroy();
-    expect(copied.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(copied.dispose.mock.callCount(), 1);
     copied.callback(true);
     second.dispose();
-    expect(replacement.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(replacement.dispose.mock.callCount(), 1);
     replacement.callback(true);
-    expect(viewer.builds.size).toBe(0);
-    expect(query).not.toHaveBeenCalled();
+    assert.equal(viewer.builds.size, 0);
+    assert.equal(query.mock.callCount(), 0);
   });
 
-  it("does not requery unrelated providers when cached activity changes", () => {
+  it("does not requery unrelated providers when cached activity changes", ({ mock }) => {
     const viewer = createViewer();
     const first = buildService();
     const second = buildService();
-    const query = spyOn(second, "isBuilding").and.callThrough();
+    const query = mock.method(second, "isBuilding");
     subscriptions.add(main.consumePdfBuildProvider(first), main.consumePdfBuildProvider(second));
-    query.calls.reset();
+    query.mock.resetCalls();
     const job = first.start("first");
     first.finish(job);
-    expect(viewer.builds.size).toBe(0);
-    expect(query).not.toHaveBeenCalled();
+    assert.equal(viewer.builds.size, 0);
+    assert.equal(query.mock.callCount(), 0);
   });
 
   it("attaches active jobs when the service arrives and when a viewer opens later", () => {
@@ -294,12 +300,12 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const service = buildService();
     const job = service.start("already-running");
     subscriptions.add(main.consumePdfBuildProvider(service));
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     const copy = createViewer();
-    expect(copy.builds.size).toBe(1);
+    assert.equal(copy.builds.size, 1);
     service.finish(job);
-    expect(viewer.builds.size).toBe(0);
-    expect(copy.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
+    assert.equal(copy.builds.size, 0);
   });
 
   it("attaches and releases jobs when the viewed PDF path changes", () => {
@@ -308,11 +314,11 @@ describe("PDF viewer ownership and service lifetimes", () => {
     subscriptions.add(main.consumePdfBuildProvider(service));
     const other = path.join(directory, "other.pdf");
     service.start("other", [other]);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
     viewer.setPath(other);
-    expect(viewer.builds.size).toBe(1);
+    assert.equal(viewer.builds.size, 1);
     viewer.setPath(file);
-    expect(viewer.builds.size).toBe(0);
+    assert.equal(viewer.builds.size, 0);
   });
 
   it("keeps SyncTeX until the shared payload's last edge retires", () => {
@@ -321,11 +327,11 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const first = main.consumeLatexSyncTex(service);
     const second = main.consumeLatexSyncTex(service);
     subscriptions.add(first, second);
-    expect(viewer.getSyncTex()).toBe(service);
+    assert.equal(viewer.getSyncTex(), service);
     first.dispose();
-    expect(viewer.getSyncTex()).toBe(service);
+    assert.equal(viewer.getSyncTex(), service);
     second.dispose();
-    expect(viewer.getSyncTex()).toBeUndefined();
+    assert.equal(viewer.getSyncTex(), undefined);
   });
 
   it("restores the latest surviving SyncTeX provider in A-B-A registration order", () => {
@@ -336,14 +342,16 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const middle = main.consumeLatexSyncTex(b);
     const last = main.consumeLatexSyncTex(a);
     subscriptions.add(first, middle, last);
-    expect(viewer.getSyncTex()).toBe(a);
+    assert.equal(viewer.getSyncTex(), a);
     last.dispose();
-    expect(viewer.getSyncTex()).toBe(b);
+    assert.equal(viewer.getSyncTex(), b);
     middle.dispose();
-    expect(viewer.getSyncTex()).toBe(a);
+    assert.equal(viewer.getSyncTex(), a);
   });
 
-  it("aborts the inverse search when its SyncTeX edge retires even if the same service returns", async () => {
+  it("aborts the inverse search when its SyncTeX edge retires even if the same service returns", async ({
+    mock,
+  }) => {
     const viewer = createViewer();
     await lumine.workspace.open(viewer);
     const response = Promise.withResolvers();
@@ -359,18 +367,18 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const lease = main.consumeLatexSyncTex(service);
     subscriptions.add(inactive, lease);
     viewer.contextPosition = { page: 1, x: 10, y: 20 };
-    const open = spyOn(lumine.workspace, "open");
+    const open = mock.method(lumine.workspace, "open", () => {});
     const search = viewer.syncToSource();
     inactive.dispose();
-    expect(capturedSignal.aborted).toBeFalse();
+    assert.equal(capturedSignal.aborted, false);
     lease.dispose();
     subscriptions.add(main.consumeLatexSyncTex(service));
-    expect(viewer.getSyncTex()).toBe(service);
-    expect(capturedSignal.aborted).toBeTrue();
+    assert.equal(viewer.getSyncTex(), service);
+    assert.equal(capturedSignal.aborted, true);
     await search;
     response.resolve({ file: path.join(directory, "source.tex"), line: 2, column: 0 });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(open).not.toHaveBeenCalled();
+    assert.equal(open.mock.callCount(), 0);
   });
 
   it("aborts an inverse search on viewer destruction and consumes a late provider failure", async () => {
@@ -389,15 +397,17 @@ describe("PDF viewer ownership and service lifetimes", () => {
     viewer.contextPosition = { page: 1, x: 10, y: 20 };
     const search = viewer.syncToSource();
     const destroyed = viewer.destroy();
-    expect(capturedSignal.aborted).toBeTrue();
+    assert.equal(capturedSignal.aborted, true);
     await search;
     response.reject(new Error("expired inverse lookup"));
     await destroyed;
   });
 
-  it("does not let a retired viewer-observer lease remove the new generation's callback", async () => {
+  it("does not let a retired viewer-observer lease remove the new generation's callback", async ({
+    mock,
+  }) => {
     const previousViewers = main.viewers;
-    const callback = jasmine.createSpy("observe viewers");
+    const callback = mock.fn();
     const previousLease = main.observeViewers(callback);
     subscriptions.add(previousLease);
     await lumine.packages.deactivatePackage("pdf-view");
@@ -405,32 +415,34 @@ describe("PDF viewer ownership and service lifetimes", () => {
     subscriptions.add(main.observeViewers(callback));
     previousLease.dispose();
     const viewer = createViewer();
-    expect(callback).toHaveBeenCalledWith(viewer);
-    expect(previousViewers.size).toBe(0);
+    assertCalledWith(callback, viewer);
+    assert.equal(previousViewers.size, 0);
   });
 
-  it("declines retained service operations and adapters after package reactivation", async () => {
+  it("declines retained service operations and adapters after package reactivation", async ({
+    mock,
+  }) => {
     const previous = main.providePdfView();
     const previousNavigation = main.provideNavigationAdapter();
     const previousSearch = main.provideSearchAdapter();
     await lumine.packages.deactivatePackage("pdf-view");
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
-    const open = spyOn(lumine.workspace, "open");
-    expect(await previous.open(file)).toBeNull();
-    expect(open).not.toHaveBeenCalled();
+    const open = mock.method(lumine.workspace, "open", () => {});
+    assert.equal(await previous.open(file), null);
+    assert.equal(open.mock.callCount(), 0);
     const viewer = createViewer();
-    expect(previousNavigation.handlesItem(viewer)).toBe(false);
-    expect(previousSearch.handlesItem(viewer)).toBe(false);
-    expect(previousSearch.getAdapterForItem(viewer)).toBeNull();
+    assert.equal(previousNavigation.handlesItem(viewer), false);
+    assert.equal(previousSearch.handlesItem(viewer), false);
+    assert.equal(previousSearch.getAdapterForItem(viewer), null);
   });
 
-  it("cancels an in-flight placement before retiring the viewer generation", async () => {
+  it("cancels an in-flight placement before retiring the viewer generation", async ({ mock }) => {
     const previous = main.providePdfView();
     subscriptions.add(main.observeViewers((viewer) => observations.add(viewer.fileObservation)));
     const workspaceOpen = lumine.workspace.open.bind(lumine.workspace);
     let release;
     const gate = new Promise((resolve) => (release = resolve));
-    spyOn(lumine.workspace, "open").and.callFake(async (...args) => {
+    mock.method(lumine.workspace, "open", async (...args) => {
       await gate;
       return workspaceOpen(...args);
     });
@@ -438,8 +450,8 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const viewer = [...main.viewers][0];
     await lumine.packages.deactivatePackage("pdf-view");
     release();
-    expect(await pending).toBeNull();
-    expect(viewer.destroyed).toBe(true);
-    expect(lumine.workspace.getPaneItems()).not.toContain(viewer);
+    assert.equal(await pending, null);
+    assert.equal(viewer.destroyed, true);
+    assert.ok(!lumine.workspace.getPaneItems().includes(viewer));
   });
 });

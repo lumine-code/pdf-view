@@ -1,18 +1,20 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("Large PDF page groups", () => {
   const count = 387;
   let directory, main, viewer;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-groups-"));
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -47,10 +49,10 @@ describe("Large PDF page groups", () => {
     sheet.style.setProperty("--scale-round-x", "initial");
     group.append(sheet);
     root.append(group);
-    jasmine.attachToDOM(root);
-    expect(sheet.getBoundingClientRect().width).toBe(107);
+    window.attachToDOM(root);
+    assert.equal(sheet.getBoundingClientRect().width, 107);
     sheet.style.setProperty("--scale-round-x", "4px");
-    expect(sheet.getBoundingClientRect().width).toBe(104);
+    assert.equal(sheet.getBoundingClientRect().width, 104);
   });
 
   async function rendered(number) {
@@ -63,20 +65,23 @@ describe("Large PDF page groups", () => {
   async function jump(number) {
     await viewer.goToPage(number);
     await rendered(number);
-    expect(viewer.getCurrentPage()).toBe(number);
-    expect(viewer.pageLayout.pageAtFocusLine()).toBe(number);
+    assert.equal(viewer.getCurrentPage(), number);
+    assert.equal(viewer.pageLayout.pageAtFocusLine(), number);
     const rect = page(number).div.getBoundingClientRect();
-    expect(Math.abs(rect.top - viewer.viewport.getBoundingClientRect().top)).toBeLessThan(1.1);
+    assert.ok(Math.abs(rect.top - viewer.viewport.getBoundingClientRect().top) < 1.1);
   }
 
   function expectColumn() {
     const blocks = groups();
     const sizes = blocks.map((block) => block.childElementCount);
-    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeGreaterThan(count / 2);
-    expect(Math.max(...sizes)).toBeLessThanOrEqual(64);
+    assert.ok(sizes.reduce((sum, size) => sum + size, 0) > count / 2);
+    assert.ok(Math.max(...sizes) <= 64);
     const sheets = [...viewer.pagesElement.querySelectorAll(".page")];
-    expect(sheets.length).toBe(count);
-    expect(sheets.every((sheet, i) => sheet === page(i + 1).div)).toBeTrue();
+    assert.equal(sheets.length, count);
+    assert.equal(
+      sheets.every((sheet, i) => sheet === page(i + 1).div),
+      true,
+    );
     // Both PDF.js and the host binary-search offsets in the same column.
     // Crossing a group boundary must neither add a gap nor collapse one.
     const column = viewer.pagesElement.getBoundingClientRect();
@@ -90,9 +95,9 @@ describe("Large PDF page groups", () => {
       largestError = Math.max(largestError, Math.abs(sheet.offsetTop - bottom - 10));
       bottom = sheet.offsetTop + sheet.offsetHeight;
     }
-    expect(offCenter).toBeLessThan(1.1);
-    expect(largestError).toBeLessThan(1.1);
-    expect(viewer.pagesElement.offsetHeight - bottom).toBeCloseTo(10, 0);
+    assert.ok(offCenter < 1.1);
+    assert.ok(largestError < 1.1);
+    assertClose(viewer.pagesElement.offsetHeight - bottom, 10, 0);
   }
 
   function expectSize(number, width, height) {
@@ -100,19 +105,21 @@ describe("Large PDF page groups", () => {
     const rect = sheet.div.getBoundingClientRect();
     const style = getComputedStyle(sheet.div);
     const scale = viewer.pdfViewer.currentScale;
-    expect(sheet.scale).toBeCloseTo(scale, 6);
-    expect(sheet.viewport.width).toBeCloseTo((width * 96 * scale) / 72, 5);
-    expect(sheet.viewport.height).toBeCloseTo((height * 96 * scale) / 72, 5);
+    assertClose(sheet.scale, scale, 6);
+    assertClose(sheet.viewport.width, (width * 96 * scale) / 72, 5);
+    assertClose(sheet.viewport.height, (height * 96 * scale) / 72, 5);
     for (const [dimension, axis] of [
       ["width", "x"],
       ["height", "y"],
     ]) {
       const step = parseFloat(style.getPropertyValue(`--scale-round-${axis}`)) || 1;
-      expect(Math.abs(rect[dimension] - sheet.viewport[dimension])).toBeLessThan(step + 0.1);
+      assert.ok(Math.abs(rect[dimension] - sheet.viewport[dimension]) < step + 0.1);
     }
   }
 
-  it("scales empty sheets across block boundaries without resetting each page", async () => {
+  it("scales empty sheets across block boundaries without resetting each page", async ({
+    mock,
+  }) => {
     await open();
     expectColumn();
     const blocks = groups();
@@ -121,8 +128,8 @@ describe("Large PDF page groups", () => {
     );
     const before = page(boundary);
     const after = page(boundary + 1);
-    expect(before.pdfPage).toBeFalsy();
-    const reset = spyOn(before, "reset").and.callThrough();
+    assert.ok(!before.pdfPage);
+    const reset = mock.method(before, "reset");
     for (const scale of [0.617, 1.137]) {
       await viewer.setScale(scale, { smooth: true });
       await rendered(1);
@@ -130,13 +137,13 @@ describe("Large PDF page groups", () => {
       expectSize(boundary + 1, 612, 792);
       expectColumn();
       const end = after.div.offsetTop;
-      expect([...viewer.pageLayout.visibleRows(end - 15, end + 5)]).toEqual([
-        before.div,
-        after.div,
-      ]);
+      assert.deepEqual(
+        [...viewer.pageLayout.visibleRows(end - 15, end + 5)],
+        [before.div, after.div],
+      );
     }
-    expect(reset).not.toHaveBeenCalled();
-    expect(before.pdfPage).toBeFalsy();
+    assert.equal(reset.mock.callCount(), 0);
+    assert.ok(!before.pdfPage);
     await jump(boundary);
     await jump(count);
     await jump(2);
@@ -149,7 +156,7 @@ describe("Large PDF page groups", () => {
     await open({ pageSizes });
     await viewer.rotate(90);
     await viewer.setScale(0.713);
-    expect(page(325).pdfPage).toBeFalsy();
+    assert.ok(!page(325).pdfPage);
     expectSize(325, 792, 612);
     await jump(325);
     expectSize(325, 516, 966);
@@ -163,20 +170,22 @@ describe("Large PDF page groups", () => {
     expectColumn();
   });
 
-  it("rerenders a previously visited rotated sheet at the new scale after eviction", async () => {
+  it("rerenders a previously visited rotated sheet at the new scale after eviction", async ({
+    mock,
+  }) => {
     await open({ rotation: 90 });
     await jump(257);
     const sheet = page(257);
     const canvas = sheet.canvas;
     for (let number = 10; number <= 120; number += 10) await jump(number);
-    expect(canvas.isConnected).toBeFalse();
-    expect(sheet.pdfPage).toBeTruthy();
-    const reset = spyOn(sheet, "reset").and.callThrough();
+    assert.equal(canvas.isConnected, false);
+    assert.ok(sheet.pdfPage);
+    const reset = mock.method(sheet, "reset");
     await viewer.setScale(0.617);
-    expect(reset).not.toHaveBeenCalled();
+    assert.equal(reset.mock.callCount(), 0);
     expectSize(257, 792, 612);
     await jump(257);
-    expect(sheet.canvas).not.toBe(canvas);
+    assert.notEqual(sheet.canvas, canvas);
     expectSize(257, 792, 612);
     await conditionPromise(
       () => sheet.div.querySelector(".textLayer")?.textContent.includes("PDF integration page 257"),
@@ -185,14 +194,16 @@ describe("Large PDF page groups", () => {
     expectColumn();
   });
 
-  it("shares the local paper size when the cover differs from the rest of the document", async () => {
+  it("shares the local paper size when the cover differs from the rest of the document", async ({
+    mock,
+  }) => {
     const pageSizes = Array.from({ length: count }, () => [612, 792]);
     pageSizes[0] = [900, 600];
     await open({ pageSizes });
     for (let number = 65; number < 110; number++) await viewer.ensurePageGeometry(number);
-    const reset = spyOn(page(80), "reset").and.callThrough();
+    const reset = mock.method(page(80), "reset");
     await viewer.setScale(0.813);
-    expect(reset).not.toHaveBeenCalled();
+    assert.equal(reset.mock.callCount(), 0);
     expectSize(80, 612, 792);
     expectSize(120, 900, 600);
     expectColumn();
@@ -201,7 +212,9 @@ describe("Large PDF page groups", () => {
     expectColumn();
   });
 
-  it("fits a wider sheet across a group boundary without moving the reading point", async () => {
+  it("fits a wider sheet across a group boundary without moving the reading point", async ({
+    mock,
+  }) => {
     const pageSizes = Array.from({ length: count }, () => [612, 792]);
     pageSizes[64] = [960, 792];
     await open({ pageSizes });
@@ -210,8 +223,8 @@ describe("Large PDF page groups", () => {
     await viewer.ensurePageGeometry(65);
     const { viewport, pdfViewer } = viewer;
     const wide = page(65);
-    expect(wide.div.parentElement).not.toBe(page(64).div.parentElement);
-    const refresh = spyOn(pdfViewer, "refresh").and.callThrough();
+    assert.notEqual(wide.div.parentElement, page(64).div.parentElement);
+    const refresh = mock.method(pdfViewer, "refresh");
     const readingY = () => {
       const rect = wide.div.getBoundingClientRect();
       const line = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
@@ -223,29 +236,29 @@ describe("Large PDF page groups", () => {
     const scale = viewport.clientWidth / ((960 * 96) / 72);
     viewport.scrollTop = wide.div.offsetTop + 100;
     viewport.dispatchEvent(new Event("scroll"));
-    expect(viewer.previewScale).toBeCloseTo(scale, 6);
-    expect(refresh).not.toHaveBeenCalled();
-    expect(Math.abs(wide.div.getBoundingClientRect().width - viewport.clientWidth)).toBeLessThan(2);
+    assertClose(viewer.previewScale, scale, 6);
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.ok(Math.abs(wide.div.getBoundingClientRect().width - viewport.clientWidth) < 2);
     const point = readingY();
     await window.waitForFrames(
       () => viewer.previewScale == null && pdfViewer.currentScale === scale,
       { description: "mixed sheet fit to settle" },
     );
     await rendered(65);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(viewer.getCurrentPage()).toBe(65);
-    expect(Math.abs(readingY() - point)).toBeLessThan(2);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(viewer.getCurrentPage(), 65);
+    assert.ok(Math.abs(readingY() - point) < 2);
     expectColumn();
   });
 
   it("returns to the grouped column after single-page mode and replaces it on reload", async () => {
     await open();
-    const { ScrollMode } = require("../lib/pdfjs").getRuntime();
+    const { ScrollMode } = require("../../lib/pdfjs").getRuntime();
     const { pdfViewer } = viewer;
     pdfViewer.scrollMode = ScrollMode.PAGE;
     await jump(227);
-    expect(groups().length).toBe(0);
-    expect(viewer.pagesElement.querySelectorAll(".page").length).toBe(1);
+    assert.equal(groups().length, 0);
+    assert.equal(viewer.pagesElement.querySelectorAll(".page").length, 1);
     await viewer.setScale(0.625);
     pdfViewer.scrollMode = ScrollMode.VERTICAL;
     await jump(317);
@@ -253,24 +266,27 @@ describe("Large PDF page groups", () => {
     const previous = groups();
     await viewer.reload();
     await rendered(317);
-    expect(previous.every((block) => !block.isConnected)).toBeTrue();
-    expect(viewer.getCurrentPage()).toBe(317);
+    assert.equal(
+      previous.every((block) => !block.isConnected),
+      true,
+    );
+    assert.equal(viewer.getCurrentPage(), 317);
     expectSize(317, 612, 792);
     expectColumn();
   });
 
   it("uses PDF.js spread rows while paired pages are enabled", async () => {
     await open();
-    const { SpreadMode } = require("../lib/pdfjs").getRuntime();
+    const { SpreadMode } = require("../../lib/pdfjs").getRuntime();
     const { pdfViewer, pagesElement } = viewer;
     pdfViewer.spreadMode = SpreadMode.ODD;
-    expect(groups().length).toBe(0);
-    expect(pagesElement.querySelectorAll(".spread > .page").length).toBe(count);
+    assert.equal(groups().length, 0);
+    assert.equal(pagesElement.querySelectorAll(".spread > .page").length, count);
     await viewer.setScale(0.375);
     expectSize(258, 612, 792);
     pdfViewer.spreadMode = SpreadMode.NONE;
     await jump(258);
-    expect(pagesElement.querySelector(".spread")).toBeNull();
+    assert.equal(pagesElement.querySelector(".spread"), null);
     expectColumn();
   });
 });

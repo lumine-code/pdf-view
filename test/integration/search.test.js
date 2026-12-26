@@ -1,20 +1,21 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
+const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF search adapter with the shared find panel", () => {
   let viewer, directory, searchMain, main;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     lumine.config.set("pdf-view.autoRefresh", false);
     lumine.config.set("search-panel.scrollToResultOnLiveSearch", false);
     lumine.config.set("search-panel.cleanOnHide", false);
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-view-search-"));
     const pack = await lumine.packages.activatePackage("pdf-view");
     main = pack.mainModule;
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
     const file = path.join(directory, "search.pdf");
     fs.writeFileSync(file, createPdf({ pages: 4 }));
     viewer = main.createViewer(file);
@@ -54,33 +55,34 @@ describe("PDF search adapter with the shared find panel", () => {
   it("uses the real panel options, count, navigation and PDF.js text highlights", async () => {
     const panel = searchMain.getFindView();
     const adapter = main.provideSearchAdapter().getAdapterForItem(viewer);
-    expect(panel.target.adapter).toBe(adapter);
+    assert.equal(panel.target.adapter, adapter);
     await panel.search("integration", { useRegex: false, caseSensitive: false, wholeWord: true });
-    expect(adapter.getResultCount()).toBe(4);
-    expect(adapter.isPending()).toBe(false);
-    expect(panel.target.canReplace()).toBe(false);
+    assert.equal(adapter.getResultCount(), 4);
+    assert.equal(adapter.isPending(), false);
+    assert.equal(panel.target.canReplace(), false);
     await panel.findNext();
     await conditionPromise(
       () => viewer.pagesElement.querySelector(".textLayer .highlight.selected"),
       "selected native PDF text highlight",
       15000,
     );
-    expect(viewer.pagesElement.querySelector(".textLayer .highlight.selected").textContent).toBe(
+    assert.equal(
+      viewer.pagesElement.querySelector(".textLayer .highlight.selected").textContent,
       "integration",
     );
-    expect(adapter.getCurrentResultIndex()).toBe(0);
+    assert.equal(adapter.getCurrentResultIndex(), 0);
     await panel.search("page [24]", { useRegex: true, caseSensitive: true, wholeWord: false });
-    expect(adapter.getResultCount()).toBe(2);
+    assert.equal(adapter.getResultCount(), 2);
     await panel.findNext();
-    expect(viewer.getCurrentPage()).toBe(2);
+    assert.equal(viewer.getCurrentPage(), 2);
     await panel.findNext();
-    expect(viewer.getCurrentPage()).toBe(4);
-    expect(adapter.getCurrentResultIndex()).toBe(1);
+    assert.equal(viewer.getCurrentPage(), 4);
+    assert.equal(adapter.getCurrentResultIndex(), 1);
     await panel.search("pdf", { useRegex: false, caseSensitive: true, wholeWord: true });
-    expect(adapter.getResultCount()).toBe(0);
+    assert.equal(adapter.getResultCount(), 0);
     await panel.search("pdf", { caseSensitive: false });
-    expect(adapter.getResultCount()).toBe(4);
-    expect(viewer.element.querySelector("input[type=search]")).toBeNull();
+    assert.equal(adapter.getResultCount(), 4);
+    assert.equal(viewer.element.querySelector("input[type=search]"), null);
   });
 
   for (const [description, move] of [
@@ -95,7 +97,7 @@ describe("PDF search adapter with the shared find panel", () => {
     ["manual scrolling on the selected page", () => (viewer.viewport.scrollTop += 200)],
     ["no intervening movement", null],
   ]) {
-    it(`renders a late search highlight after ${description}`, async () => {
+    it(`renders a late search highlight after ${description}`, async ({ mock }) => {
       viewer.setScale(1);
       const firstPage = viewer.pdfViewer.getPageView(0);
       await conditionPromise(() => firstPage.textLayer, "PDF.js started the first text layer");
@@ -103,7 +105,7 @@ describe("PDF search adapter with the shared find panel", () => {
       const render = builder.render;
       const rendering = Promise.withResolvers();
       const release = Promise.withResolvers();
-      spyOn(builder, "render").and.callFake(async function (options) {
+      mock.method(builder, "render", async function (options) {
         if (this.pdfPage.pageNumber === 3) {
           rendering.resolve();
           await release.promise;
@@ -114,12 +116,12 @@ describe("PDF search adapter with the shared find panel", () => {
       const adapter = viewer.getSearchAdapter();
       try {
         await adapter.search({ findPattern: "integration page 3" });
-        expect(await adapter.selectNext({ mode: "center" })).toEqual({
+        assert.deepEqual(await adapter.selectNext({ mode: "center" }), {
           found: true,
           wrapped: null,
         });
         await rendering.promise;
-        expect(viewer.getCurrentPage()).toBe(3);
+        assert.equal(viewer.getCurrentPage(), 3);
         if (move) await move();
         const top = viewer.viewport.scrollTop;
         release.resolve();
@@ -128,9 +130,9 @@ describe("PDF search adapter with the shared find panel", () => {
           () => page.querySelector(".textLayer .highlight.selected"),
           "the selected search result is highlighted after its real text layer renders",
         );
-        expect(adapter.getCurrentResultIndex()).toBe(0);
-        if (move) expect(viewer.viewport.scrollTop).toBe(top);
-        else expect(viewer.viewport.scrollTop).toBeLessThan(top);
+        assert.equal(adapter.getCurrentResultIndex(), 0);
+        if (move) assert.equal(viewer.viewport.scrollTop, top);
+        else assert.ok(viewer.viewport.scrollTop < top);
       } finally {
         release.resolve();
       }
@@ -145,12 +147,12 @@ describe("PDF search adapter with the shared find panel", () => {
     const previous = viewer.pdfDocument;
     await viewer.reload();
     await adapter.searchPromise;
-    expect(viewer.pdfDocument).not.toBe(previous);
-    expect(adapter.getResultCount()).toBe(4);
+    assert.notEqual(viewer.pdfDocument, previous);
+    assert.equal(adapter.getResultCount(), 4);
     await lumine.workspace.open();
-    expect(adapter.highlightMatches).toBe(false);
-    expect(adapter.getCurrentResultIndex()).toBe(-1);
-    expect(adapter.isPending()).toBe(false);
+    assert.equal(adapter.highlightMatches, false);
+    assert.equal(adapter.getCurrentResultIndex(), -1);
+    assert.equal(adapter.isPending(), false);
   });
 
   it("navigates a PDF with the shared search shortcuts while the panel is hidden", async () => {
@@ -161,8 +163,8 @@ describe("PDF search adapter with the shared find panel", () => {
     await panel.findNext();
     searchMain.findPanel.hide();
     viewer.focus();
-    expect(searchMain.findPanel.isVisible()).toBe(false);
-    expect(document.activeElement).toBe(viewer.viewport);
+    assert.equal(searchMain.findPanel.isVisible(), false);
+    assert.equal(document.activeElement, viewer.viewport);
 
     for (const [key, index] of [
       ["f3", 1],
@@ -170,22 +172,22 @@ describe("PDF search adapter with the shared find panel", () => {
       ["shift-f3", 3],
       ["f3", 0],
     ]) {
-      expect(keydown(viewer.viewport, key).defaultPrevented).toBe(true);
+      assert.equal(keydown(viewer.viewport, key).defaultPrevented, true);
       await conditionPromise(
         () => adapter.getCurrentResultIndex() === index,
         `PDF result ${index + 1} selected with ${key}`,
         10000,
       );
-      expect(viewer.getCurrentPage()).toBe(index + 1);
-      expect(searchMain.findPanel.isVisible()).toBe(false);
+      assert.equal(viewer.getCurrentPage(), index + 1);
+      assert.equal(searchMain.findPanel.isVisible(), false);
     }
 
     const unrelated = document.createElement("button");
     lumine.workspace.getElement().appendChild(unrelated);
     try {
       unrelated.focus();
-      expect(keydown(unrelated, "f3").defaultPrevented).toBe(false);
-      expect(adapter.getCurrentResultIndex()).toBe(0);
+      assert.equal(keydown(unrelated, "f3").defaultPrevented, false);
+      assert.equal(adapter.getCurrentResultIndex(), 0);
     } finally {
       unrelated.remove();
     }
@@ -200,18 +202,18 @@ describe("PDF search adapter with the shared find panel", () => {
     searchMain.findPanel.hide();
     viewer.focus();
     for (const command of ["replace-current", "replace-next", "replace-previous", "replace-all"])
-      expect(lumine.commands.canDispatch(viewer.viewport, `search-panel:${command}`)).toBe(false);
+      assert.equal(lumine.commands.canDispatch(viewer.viewport, `search-panel:${command}`), false);
 
     const key = process.platform === "darwin" ? "cmd-f3" : "ctrl-f3";
-    expect(keydown(viewer.viewport, key).defaultPrevented).toBe(true);
-    expect(panel.findEditor.getText()).toBe("");
+    assert.equal(keydown(viewer.viewport, key).defaultPrevented, true);
+    assert.equal(panel.findEditor.getText(), "");
     await conditionPromise(
       () => adapter.getResultCount() === 0 && !adapter.highlightMatches,
       "PDF results cleared with the shared search shortcut",
       10000,
     );
-    expect(adapter.getCurrentResultIndex()).toBe(-1);
-    expect(viewer.pagesElement.querySelector(".textLayer .highlight")).toBeNull();
-    expect(searchMain.findPanel.isVisible()).toBe(false);
+    assert.equal(adapter.getCurrentResultIndex(), -1);
+    assert.equal(viewer.pagesElement.querySelector(".textLayer .highlight"), null);
+    assert.equal(searchMain.findPanel.isVisible(), false);
   });
 });

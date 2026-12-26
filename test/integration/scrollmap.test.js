@@ -1,10 +1,13 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { assertClose } = require("../helpers/assertions");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createPdf } = require("./helpers/pdf-fixture");
-const PdfScrollmap = require("../lib/scrollmap");
-const MAX_DEPTH_CONFIG = `${require("../package.json").name}.scrollmap.maxDepth`;
+const { createPdf } = require("../helpers/pdf-fixture");
+const PdfScrollmap = require("../../lib/scrollmap");
+const MAX_DEPTH_CONFIG = `${require("../../package.json").name}.scrollmap.maxDepth`;
 
 class FakeSimplemap {
   constructor() {
@@ -37,8 +40,7 @@ describe("PDF overview through scrollmap.widget", () => {
     pageViews,
     previousDepth;
 
-  beforeEach(() => {
-    jasmine.useRealClock();
+  beforeEach(({ mock }) => {
     previousDepth = lumine.config.get(MAX_DEPTH_CONFIG);
     lumine.config.unset(MAX_DEPTH_CONFIG);
     metrics = { width: 600, height: 400, total: 2000 };
@@ -48,7 +50,7 @@ describe("PDF overview through scrollmap.widget", () => {
     element.style.cssText = "position:relative;width:600px;height:400px";
     const viewport = document.createElement("div");
     element.append(viewport);
-    jasmine.attachToDOM(element);
+    window.attachToDOM(element);
     Object.defineProperties(viewport, {
       clientWidth: { configurable: true, get: () => metrics.width },
       clientHeight: { configurable: true, get: () => metrics.height },
@@ -56,16 +58,16 @@ describe("PDF overview through scrollmap.widget", () => {
       scrollTop: { configurable: true, value: 200, writable: true },
     });
     const readGeometry = lumine.scrollbars.getGeometry.bind(lumine.scrollbars);
-    spyOn(lumine.scrollbars, "getGeometry").and.callFake((element) =>
+    mock.method(lumine.scrollbars, "getGeometry", (element) =>
       element === viewport
-        ? {
+        ? (metrics.frozen ?? {
             verticalSize: 10,
             horizontalSize: 10,
             viewportWidth: metrics.width,
             viewportHeight: metrics.height,
             scrollWidth: metrics.width,
             scrollHeight: metrics.total,
-          }
+          })
         : readGeometry(element),
     );
     viewport.getBoundingClientRect = () => ({
@@ -96,7 +98,7 @@ describe("PDF overview through scrollmap.widget", () => {
         },
       };
     });
-    const pdfDocument = { numPages: 3, getPage: jasmine.createSpy("getPage") };
+    const pdfDocument = { numPages: 3, getPage: mock.fn() };
     viewer = {
       element,
       viewport,
@@ -105,7 +107,7 @@ describe("PDF overview through scrollmap.widget", () => {
       pdfViewer: {
         currentScale: 1,
         pagesRotation: 0,
-        getPageView: jasmine.createSpy("getPageView").and.callFake((index) => pageViews[index]),
+        getPageView: mock.fn((index) => pageViews[index]),
       },
       onDidLoad: (callback) => watch(events, "load", callback),
       onDidChangeView: (callback) => watch(events, "view", callback),
@@ -119,7 +121,7 @@ describe("PDF overview through scrollmap.widget", () => {
       },
     };
     navigation = {
-      observeHeaders: jasmine.createSpy("observeHeaders").and.callFake((_viewer, callback) => {
+      observeHeaders: mock.fn((_viewer, callback) => {
         publish = callback;
         callback([
           { level: 1, pageIndex: 0, resolvedDestination: [0, { name: "Fit" }], children: [] },
@@ -161,43 +163,68 @@ describe("PDF overview through scrollmap.widget", () => {
   it("positions bookmarks from real page geometry without duplicating the native scroll thumb", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
-    expect(widget.element.parentNode).toBe(viewer.element);
-    expect(widget.element.classList.contains("pdf-view-scrollmap")).toBe(true);
-    expect(widget.items.some((item) => item.cls === "marker-pdf-viewport")).toBe(false);
-    expect(widget.items.some((item) => item.end !== undefined)).toBe(false);
+    assert.equal(widget.element.parentNode, viewer.element);
+    assert.equal(widget.element.classList.contains("pdf-view-scrollmap"), true);
+    assert.equal(
+      widget.items.some((item) => item.cls === "marker-pdf-viewport"),
+      false,
+    );
+    assert.equal(
+      widget.items.some((item) => item.end !== undefined),
+      false,
+    );
     const headings = widget.items.filter((item) => item.cls.startsWith("marker-pdf-h"));
-    expect(headings.map((item) => item.prc)).toEqual([0, 40]);
-    expect(headings.map((item) => item.cls)).toEqual(["marker-pdf-h1", "marker-pdf-h2"]);
-    expect(widget.items.every((item) => item.position === undefined)).toBe(true);
-    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(25);
-    expect(viewer.pdfDocument.getPage).not.toHaveBeenCalled();
+    assert.deepEqual(
+      headings.map((item) => item.prc),
+      [0, 40],
+    );
+    assert.deepEqual(
+      headings.map((item) => item.cls),
+      ["marker-pdf-h1", "marker-pdf-h2"],
+    );
+    assert.equal(
+      widget.items.every((item) => item.position === undefined),
+      true,
+    );
+    assert.equal(widget.items.find((item) => item.cls === "marker-pdf-search").prc, 25);
+    assert.equal(viewer.pdfDocument.getPage.mock.callCount(), 0);
   });
 
   it("defaults to top-level headings and reacts to depth changes including zero for all levels", async () => {
-    expect(require("../package.json").configSchema.scrollmap.properties.maxDepth.default).toBe(1);
+    assert.equal(
+      require("../../package.json").configSchema.scrollmap.properties.maxDepth.default,
+      1,
+    );
     const widget = await create();
     const headings = () => widget.items.filter((item) => item.cls.startsWith("marker-pdf-h"));
-    expect(headings().map((item) => item.cls)).toEqual(["marker-pdf-h1"]);
+    assert.deepEqual(
+      headings().map((item) => item.cls),
+      ["marker-pdf-h1"],
+    );
     lumine.config.set(MAX_DEPTH_CONFIG, 0);
     await lumine.views.getNextUpdatePromise();
-    expect(headings().map((item) => item.cls)).toEqual([
-      "marker-pdf-h1",
-      "marker-pdf-h2",
-      "marker-pdf-h6",
-    ]);
-    expect(headings().map((item) => item.prc)).toEqual([0, 40, 75]);
+    assert.deepEqual(
+      headings().map((item) => item.cls),
+      ["marker-pdf-h1", "marker-pdf-h2", "marker-pdf-h6"],
+    );
+    assert.deepEqual(
+      headings().map((item) => item.prc),
+      [0, 40, 75],
+    );
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     await lumine.views.getNextUpdatePromise();
-    expect(headings().length).toBe(2);
-    expect(navigation.observeHeaders).toHaveBeenCalledTimes(1);
-    expect(viewer.pdfDocument.getPage).not.toHaveBeenCalled();
+    assert.equal(headings().length, 2);
+    assert.equal(navigation.observeHeaders.mock.callCount(), 1);
+    assert.equal(viewer.pdfDocument.getPage.mock.callCount(), 0);
   });
 
-  it("keeps markers unchanged while scrolling and drawing pages with the same geometry", async () => {
+  it("keeps markers unchanged while scrolling and drawing pages with the same geometry", async ({
+    mock,
+  }) => {
     const widget = await create();
     const previousItems = widget.items;
-    const setItems = spyOn(widget, "setItems").and.callThrough();
-    viewer.pdfViewer.getPageView.calls.reset();
+    const setItems = mock.method(widget, "setItems");
+    viewer.pdfViewer.getPageView.mock.resetCalls();
     viewer.viewport.scrollTop = 400;
     for (let index = 0; index < 10; index++) events.emit("view", { location: {} });
     // Lazy page loading replaces a placeholder viewport even for identical sheets.
@@ -206,18 +233,21 @@ describe("PDF overview through scrollmap.widget", () => {
       viewer.eventBus.emit("pagerendered", { pageNumber: index + 1, source: page });
     }
     await lumine.views.getNextUpdatePromise();
-    expect(setItems).not.toHaveBeenCalled();
-    expect(widget.items).toBe(previousItems);
-    expect(widget.items.some((item) => item.end !== undefined)).toBe(false);
-    expect(navigation.observeHeaders).toHaveBeenCalledTimes(1);
-    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
+    assert.equal(setItems.mock.callCount(), 0);
+    assert.equal(widget.items, previousItems);
+    assert.equal(
+      widget.items.some((item) => item.end !== undefined),
+      false,
+    );
+    assert.equal(navigation.observeHeaders.mock.callCount(), 1);
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
   });
 
   it("updates lazy bookmark coordinates even when the document height stays the same", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
     const heading = () => widget.items.find((item) => item.cls === "marker-pdf-h2").prc;
-    expect(heading()).toBe(40);
+    assert.equal(heading(), 40);
     const page = pageViews[1];
     page.viewport = {
       height: 1000,
@@ -226,77 +256,87 @@ describe("PDF overview through scrollmap.widget", () => {
     };
     viewer.eventBus.emit("pagerendered", { pageNumber: 2, source: page });
     await lumine.views.getNextUpdatePromise();
-    expect(heading()).toBe(45);
+    assert.equal(heading(), 45);
 
     metrics.total = 2500;
     viewer.eventBus.emit("pagerendered", { pageNumber: 3, source: pageViews[2] });
     await lumine.views.getNextUpdatePromise();
-    expect(heading()).toBe(36);
-    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(20);
+    assert.equal(heading(), 36);
+    assert.equal(widget.items.find((item) => item.cls === "marker-pdf-search").prc, 20);
   });
 
-  it("reprojects an equally sized sheet after rotation or a single-page swap", async () => {
+  it("reprojects an equally sized sheet after rotation or a single-page swap", async ({ mock }) => {
     viewer.pagesElement = viewer.viewport;
     viewer.viewport.replaceChildren(pageViews[0].div);
     const widget = await create();
-    const setItems = spyOn(widget, "setItems").and.callThrough();
+    const setItems = mock.method(widget, "setItems");
     viewer.pdfViewer.pagesRotation = 180;
     viewer.eventBus.emit("rotationchanging");
     await lumine.views.getNextUpdatePromise();
-    expect(setItems).toHaveBeenCalledTimes(1);
-    expect(widget.items.map((item) => item.cls)).toEqual(["marker-pdf-h1"]);
+    assert.equal(setItems.mock.callCount(), 1);
+    assert.deepEqual(
+      widget.items.map((item) => item.cls),
+      ["marker-pdf-h1"],
+    );
 
     viewer.viewport.replaceChildren(pageViews[1].div);
     events.emit("view", { location: { pageNumber: 2 } });
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items.map((item) => item.cls)).toEqual(["marker-pdf-search"]);
+    assert.deepEqual(
+      widget.items.map((item) => item.cls),
+      ["marker-pdf-search"],
+    );
   });
 
-  it("holds pending search and geometry changes until the final zoom view", async () => {
+  it("holds pending search and geometry changes until the final zoom view", async ({ mock }) => {
     const widget = await create();
-    const setItems = spyOn(widget, "setItems").and.callThrough();
-    viewer.pdfViewer.getPageView.calls.reset();
+    const setItems = mock.method(widget, "setItems");
+    viewer.pdfViewer.getPageView.mock.resetCalls();
     viewer.zoomAnimation = { active: true };
     viewer.searchAdapter.counts = [0, 0, 1];
     searchEvents.emit("update");
     viewer.eventBus.emit("scalechanging");
     await flushDocumentReads();
-    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
-    expect(setItems).not.toHaveBeenCalled();
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
+    assert.equal(setItems.mock.callCount(), 0);
 
     viewer.zoomAnimation.active = false;
     events.emit("view", { location: {} });
     await flushDocumentReads();
-    expect(setItems).toHaveBeenCalledTimes(1);
-    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBe(75);
+    assert.equal(setItems.mock.callCount(), 1);
+    assert.equal(widget.items.find((item) => item.cls === "marker-pdf-search").prc, 75);
   });
 
-  it("keeps vertical markers during width changes and waits for the committed fit", async () => {
+  it("keeps vertical markers during width changes and waits for the committed fit", async ({
+    mock,
+  }) => {
     const widget = await create();
     const previousItems = widget.items;
-    const setItems = spyOn(widget, "setItems").and.callThrough();
-    viewer.pdfViewer.getPageView.calls.reset();
+    const setItems = mock.method(widget, "setItems");
+    viewer.pdfViewer.getPageView.mock.resetCalls();
     metrics.width = 450;
     events.emit("view", { location: {} });
     await flushDocumentReads();
-    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
-    expect(setItems).not.toHaveBeenCalled();
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
+    assert.equal(setItems.mock.callCount(), 0);
 
     viewer.previewScale = 1.15;
     metrics.total = 2300;
     events.emit("view", { location: {} });
     await flushDocumentReads();
-    expect(viewer.pdfViewer.getPageView).not.toHaveBeenCalled();
-    expect(setItems).not.toHaveBeenCalled();
-    expect(widget.items).toBe(previousItems);
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
+    assert.equal(setItems.mock.callCount(), 0);
+    assert.equal(widget.items, previousItems);
 
     viewer.previewScale = null;
     viewer.pdfViewer.currentScale = 1.15;
     viewer.eventBus.emit("scalechanging");
     await flushDocumentReads();
-    expect(setItems).toHaveBeenCalledTimes(1);
-    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBeCloseTo(
+    assert.equal(setItems.mock.callCount(), 1);
+    assertClose(
+      widget.items.find((item) => item.cls === "marker-pdf-search").prc,
       (500 / 2300) * 100,
+      2,
     );
   });
 
@@ -304,7 +344,7 @@ describe("PDF overview through scrollmap.widget", () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
     const previousGeometry = lumine.scrollbars.getGeometry(viewer.viewport);
-    lumine.scrollbars.getGeometry.withArgs(viewer.viewport).and.returnValue(previousGeometry);
+    metrics.frozen = previousGeometry;
     metrics.width = 360;
     metrics.total = 1200;
     pageViews[1].div.getBoundingClientRect = () => ({
@@ -315,11 +355,15 @@ describe("PDF overview through scrollmap.widget", () => {
     viewer.eventBus.emit("scalechanging");
     await lumine.views.getNextUpdatePromise();
 
-    expect(widget.items.find((item) => item.cls === "marker-pdf-h2").prc).toBeCloseTo(
+    assertClose(
+      widget.items.find((item) => item.cls === "marker-pdf-h2").prc,
       (500 / 1200) * 100,
+      2,
     );
-    expect(widget.items.find((item) => item.cls === "marker-pdf-search").prc).toBeCloseTo(
+    assertClose(
+      widget.items.find((item) => item.cls === "marker-pdf-search").prc,
       (320 / 1200) * 100,
+      2,
     );
   });
 
@@ -328,20 +372,20 @@ describe("PDF overview through scrollmap.widget", () => {
     viewer.pdfDocument = { numPages: 3 };
     events.emit("load");
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items.length).toBe(0);
+    assert.equal(widget.items.length, 0);
     publish([{ level: 1, pageIndex: 2, children: [] }]);
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items[0].prc).toBe(75);
+    assert.equal(widget.items[0].prc, 75);
     metrics.width = 0;
     events.emit("view");
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items).toEqual([]);
-    expect(widget.element.style.visibility).toBe("hidden");
+    assert.deepEqual(widget.items, []);
+    assert.equal(widget.element.style.visibility, "hidden");
     metrics.width = 600;
     events.emit("view");
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items[0].prc).toBe(75);
-    expect(widget.element.style.visibility).toBe("");
+    assert.equal(widget.items[0].prc, 75);
+    assert.equal(widget.element.style.visibility, "");
   });
 
   it("observes bounded markers for matching pages without requesting text", async () => {
@@ -350,7 +394,7 @@ describe("PDF overview through scrollmap.widget", () => {
     viewer.pdfDocument.numPages = 10000;
     viewer.searchAdapter.counts = new Array(10000).fill(1);
     viewer.searchAdapter.pending = true;
-    viewer.pdfViewer.getPageView.and.callFake((index) => ({
+    viewer.pdfViewer.getPageView.mock.mockImplementation((index) => ({
       div: {
         isConnected: true,
         getBoundingClientRect: () => ({
@@ -362,33 +406,41 @@ describe("PDF overview through scrollmap.widget", () => {
     }));
     const widget = await create();
     const markers = widget.items.filter((item) => item.cls === "marker-pdf-search");
-    expect(markers.length).toBe(100);
-    expect(markers.every((item) => item.position === undefined)).toBe(true);
-    expect(viewer.searchAdapter.pending).toBe(true);
-    expect(viewer.pdfViewer.getPageView.calls.count()).toBeLessThanOrEqual(103);
-    expect(viewer.pdfDocument.getPage).not.toHaveBeenCalled();
+    assert.equal(markers.length, 100);
+    assert.equal(
+      markers.every((item) => item.position === undefined),
+      true,
+    );
+    assert.equal(viewer.searchAdapter.pending, true);
+    assert.ok(viewer.pdfViewer.getPageView.mock.callCount() <= 103);
+    assert.equal(viewer.pdfDocument.getPage.mock.callCount(), 0);
     viewer.searchAdapter.highlightMatches = false;
     searchEvents.emit("update");
     await lumine.views.getNextUpdatePromise();
-    expect(widget.items.some((item) => item.cls === "marker-pdf-search")).toBe(false);
+    assert.equal(
+      widget.items.some((item) => item.cls === "marker-pdf-search"),
+      false,
+    );
   });
 
-  it("cancels queued rendering and releases all subscriptions on provider withdrawal", async () => {
+  it("cancels queued rendering and releases all subscriptions on provider withdrawal", async ({
+    mock,
+  }) => {
     const widget = await create();
-    const render = spyOn(overview, "render").and.callThrough();
+    const render = mock.method(overview, "render");
     events.emit("view");
     overview.destroy();
-    const schedule = spyOn(overview, "schedule");
+    const schedule = mock.method(overview, "schedule", () => {});
     lumine.config.set(MAX_DEPTH_CONFIG, 1);
     await lumine.views.getNextUpdatePromise();
-    expect(render).not.toHaveBeenCalled();
-    expect(widget.destroyed).toBe(true);
-    expect(widget.element.parentNode).toBeNull();
-    expect(publish).toBeNull();
-    expect(events.listenerCount("view")).toBe(0);
-    expect(searchEvents.listenerCount("update")).toBe(0);
-    expect(viewer.eventBus.listenerCount("pagerendered")).toBe(0);
-    expect(schedule).not.toHaveBeenCalled();
+    assert.equal(render.mock.callCount(), 0);
+    assert.equal(widget.destroyed, true);
+    assert.equal(widget.element.parentNode, null);
+    assert.equal(publish, null);
+    assert.equal(events.listenerCount("view"), 0);
+    assert.equal(searchEvents.listenerCount("update"), 0);
+    assert.equal(viewer.eventBus.listenerCount("pagerendered"), 0);
+    assert.equal(schedule.mock.callCount(), 0);
   });
 
   it("renders through the real widget supplied by the marker-backed service", async () => {
@@ -402,14 +454,23 @@ describe("PDF overview through scrollmap.widget", () => {
       viewer.viewport.style.cssText = "position:absolute;inset:0;overflow:auto";
       overview = new PdfScrollmap(viewer, pack.mainModule.provideScrollmapWidget(), navigation);
       const widget = overview.simplemap;
-      expect(widget.canvas).not.toBeNull();
-      expect(widget.element.querySelector("canvas")).not.toBeNull();
+      assert.notEqual(widget.canvas, null);
+      assert.notEqual(widget.element.querySelector("canvas"), null);
       await window.waitForFrames(() => widget.element.isConnected && widget.drawnItems.length > 0, {
         description: "the PDF scrollport to mount its track and paint the markers",
       });
-      expect(widget.drawnItems.some((item) => item.cls === "marker-pdf-h2")).toBe(true);
-      expect(widget.drawnItems.some((item) => item.cls === "marker-pdf-viewport")).toBe(false);
-      expect(widget.drawnItems.some((item) => item.end !== undefined)).toBe(false);
+      assert.equal(
+        widget.drawnItems.some((item) => item.cls === "marker-pdf-h2"),
+        true,
+      );
+      assert.equal(
+        widget.drawnItems.some((item) => item.cls === "marker-pdf-viewport"),
+        false,
+      );
+      assert.equal(
+        widget.drawnItems.some((item) => item.end !== undefined),
+        false,
+      );
     } finally {
       overview?.destroy();
       if (!scrollmapWasActive) await lumine.packages.deactivatePackage("scrollmap");
@@ -422,7 +483,6 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
   let main, directory, file, observations, leases;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pdf-overview-owner-"));
     file = path.join(directory, "document.pdf");
     fs.writeFileSync(file, createPdf({ pages: 3, outline: [{ title: "First", page: 0 }] }));
@@ -430,7 +490,7 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     leases = [];
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     lumine.config.set("pdf-view.autoRefresh", false);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    window.attachToDOM(lumine.workspace.getElement());
   });
 
   afterEach(async () => {
@@ -468,16 +528,16 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     const viewer = createViewer();
     const overview = main.owner.scrollmaps.get(viewer);
     const second = consume(Widget);
-    expect(main.owner.scrollmaps.get(viewer)).toBe(overview);
-    expect(viewer.element.querySelectorAll(".pdf-view-scrollmap").length).toBe(1);
+    assert.equal(main.owner.scrollmaps.get(viewer), overview);
+    assert.equal(viewer.element.querySelectorAll(".pdf-view-scrollmap").length, 1);
     first.dispose();
-    expect(main.owner.scrollmaps.get(viewer)).toBe(overview);
-    expect(overview.simplemap.destroyed).toBe(false);
+    assert.equal(main.owner.scrollmaps.get(viewer), overview);
+    assert.equal(overview.simplemap.destroyed, false);
     second.dispose();
-    expect(overview.destroyed).toBe(true);
-    expect(overview.simplemap.element.parentNode).toBeNull();
-    expect(main.owner.scrollmapWidget).toBe(baseline);
-    if (!baseline) expect(main.owner.scrollmaps.has(viewer)).toBe(false);
+    assert.equal(overview.destroyed, true);
+    assert.equal(overview.simplemap.element.parentNode, null);
+    assert.equal(main.owner.scrollmapWidget, baseline);
+    if (!baseline) assert.equal(main.owner.scrollmaps.has(viewer), false);
   });
 
   it("restores the latest surviving widget in A-B-A provider order", () => {
@@ -487,15 +547,15 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     const viewer = createViewer();
     const original = main.owner.scrollmaps.get(viewer);
     const middle = consume(B);
-    expect(original.destroyed).toBe(true);
-    expect(main.owner.scrollmaps.get(viewer).simplemap.constructor).toBe(B);
+    assert.equal(original.destroyed, true);
+    assert.equal(main.owner.scrollmaps.get(viewer).simplemap.constructor, B);
     const last = consume(A);
-    expect(main.owner.scrollmaps.get(viewer).simplemap.constructor).toBe(A);
+    assert.equal(main.owner.scrollmaps.get(viewer).simplemap.constructor, A);
     last.dispose();
-    expect(main.owner.scrollmaps.get(viewer).simplemap.constructor).toBe(B);
+    assert.equal(main.owner.scrollmaps.get(viewer).simplemap.constructor, B);
     middle.dispose();
-    expect(main.owner.scrollmaps.get(viewer).simplemap.constructor).toBe(A);
-    expect(viewer.element.querySelectorAll(".pdf-view-scrollmap").length).toBe(1);
+    assert.equal(main.owner.scrollmaps.get(viewer).simplemap.constructor, A);
+    assert.equal(viewer.element.querySelectorAll(".pdf-view-scrollmap").length, 1);
     first.dispose();
   });
 
@@ -506,73 +566,82 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     const oldOwner = main.owner;
     const previous = oldOwner.scrollmaps.get(oldViewer);
     await lumine.packages.deactivatePackage("pdf-view");
-    expect(previous.destroyed).toBe(true);
-    expect(oldOwner.scrollmaps.size).toBe(0);
+    assert.equal(previous.destroyed, true);
+    assert.equal(oldOwner.scrollmaps.size, 0);
     main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
     consume(Widget);
     const viewer = createViewer();
     const current = main.owner.scrollmaps.get(viewer);
     oldLease.dispose();
-    expect(main.owner.scrollmaps.get(viewer)).toBe(current);
-    expect(current.destroyed).toBe(false);
-    expect(viewer.element.querySelectorAll(".pdf-view-scrollmap").length).toBe(1);
+    assert.equal(main.owner.scrollmaps.get(viewer), current);
+    assert.equal(current.destroyed, false);
+    assert.equal(viewer.element.querySelectorAll(".pdf-view-scrollmap").length, 1);
   });
 
-  it("owns independent widgets for real pane copies and removes only the closed copy's strip", async () => {
-    class Widget extends FakeSimplemap {}
-    consume(Widget);
-    const original = createViewer();
-    original.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
-    await lumine.workspace.open(original);
-    await original.whenReady();
-    const result = await lumine.workspace.copyPaneItem(original, { splitDirection: "right" });
-    const copy = result.item;
-    observations.add(copy.fileObservation);
-    copy.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
-    copy.layoutChanged();
-    await copy.whenReady();
-    const originalMap = main.owner.scrollmaps.get(original);
-    const copyMap = main.owner.scrollmaps.get(copy);
-    expect(copyMap).not.toBe(originalMap);
-    expect(copyMap.simplemap.element.parentNode).toBe(copy.element);
-    expect(originalMap.simplemap.element.parentNode).toBe(original.element);
-    expect(main.owner.scrollmaps.size).toBe(2);
-    await copy.destroy();
-    expect(copyMap.destroyed).toBe(true);
-    expect(main.owner.scrollmaps.has(copy)).toBe(false);
-    expect(main.owner.scrollmaps.get(original)).toBe(originalMap);
-    expect(originalMap.destroyed).toBe(false);
-  }, 15000);
+  it(
+    "owns independent widgets for real pane copies and removes only the closed copy's strip",
+    { timeout: 15000 },
+    async () => {
+      class Widget extends FakeSimplemap {}
+      consume(Widget);
+      const original = createViewer();
+      original.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+      await lumine.workspace.open(original);
+      await original.whenReady();
+      const result = await lumine.workspace.copyPaneItem(original, { splitDirection: "right" });
+      const copy = result.item;
+      observations.add(copy.fileObservation);
+      copy.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+      copy.layoutChanged();
+      await copy.whenReady();
+      const originalMap = main.owner.scrollmaps.get(original);
+      const copyMap = main.owner.scrollmaps.get(copy);
+      assert.notEqual(copyMap, originalMap);
+      assert.equal(copyMap.simplemap.element.parentNode, copy.element);
+      assert.equal(originalMap.simplemap.element.parentNode, original.element);
+      assert.equal(main.owner.scrollmaps.size, 2);
+      await copy.destroy();
+      assert.equal(copyMap.destroyed, true);
+      assert.equal(main.owner.scrollmaps.has(copy), false);
+      assert.equal(main.owner.scrollmaps.get(original), originalMap);
+      assert.equal(originalMap.destroyed, false);
+    },
+  );
 
-  it("keeps the scrollmap track at the PDF edge throughout a pane resize", async () => {
-    const workspace = lumine.workspace.getElement();
-    const previousStyle = workspace.style.cssText;
-    workspace.style.cssText = "position:fixed;left:0;top:0;width:800px;height:500px";
-    try {
-      const pane = lumine.workspace.getActivePane();
-      const viewer = createViewer();
-      await lumine.workspace.open(viewer, { pane });
-      pane.splitRight({ activate: false });
-      const track = lumine.scrollbars.getVerticalTrack(viewer.viewport);
-      const rightEdge = (element) => element.getBoundingClientRect().right;
-      await conditionPromise(
-        () => track.clientWidth > 0 && Math.abs(rightEdge(track) - rightEdge(viewer.viewport)) < 1,
-        "shared PDF scrollbar track",
-      );
+  it(
+    "keeps the scrollmap track at the PDF edge throughout a pane resize",
+    { timeout: 15000 },
+    async () => {
+      const workspace = lumine.workspace.getElement();
+      const previousStyle = workspace.style.cssText;
+      workspace.style.cssText = "position:fixed;left:0;top:0;width:800px;height:500px";
+      try {
+        const pane = lumine.workspace.getActivePane();
+        const viewer = createViewer();
+        await lumine.workspace.open(viewer, { pane });
+        pane.splitRight({ activate: false });
+        const track = lumine.scrollbars.getVerticalTrack(viewer.viewport);
+        const rightEdge = (element) => element.getBoundingClientRect().right;
+        await conditionPromise(
+          () =>
+            track.clientWidth > 0 && Math.abs(rightEdge(track) - rightEdge(viewer.viewport)) < 1,
+          "shared PDF scrollbar track",
+        );
 
-      let previousEdge = rightEdge(viewer.viewport);
-      for (const scale of [0.5, 2]) {
-        pane.setFlexScale(scale);
-        // Check the new layout before the scrollbar manager's next update.
-        const edge = rightEdge(viewer.viewport);
-        expect(edge).not.toBe(previousEdge);
-        expect(rightEdge(track)).toBeCloseTo(edge, 0);
-        previousEdge = edge;
+        let previousEdge = rightEdge(viewer.viewport);
+        for (const scale of [0.5, 2]) {
+          pane.setFlexScale(scale);
+          // Check the new layout before the scrollbar manager's next update.
+          const edge = rightEdge(viewer.viewport);
+          assert.notEqual(edge, previousEdge);
+          assertClose(rightEdge(track), edge, 0);
+          previousEdge = edge;
+        }
+      } finally {
+        workspace.style.cssText = previousStyle;
       }
-    } finally {
-      workspace.style.cssText = previousStyle;
-    }
-  }, 15000);
+    },
+  );
 });
 it("styles marker layers without requiring a particular overview renderer", async () => {
   const alreadyActive = Boolean(lumine.packages.getActivePackage("pdf-view"));
@@ -586,9 +655,9 @@ it("styles marker layers without requiring a particular overview renderer", asyn
         probe.style.setProperty("--ui-site-color-1", "rgb(10, 20, 30)");
         probe.style.setProperty("--ui-site-color-2", "rgb(40, 50, 60)");
         const style = getComputedStyle(probe);
-        expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-        expect(style.opacity).toBe("1");
-        expect(Number(style.zIndex)).toBeGreaterThan(0);
+        assert.notEqual(style.backgroundColor, "rgba(0, 0, 0, 0)");
+        assert.equal(style.opacity, "1");
+        assert.ok(Number(style.zIndex) > 0);
       } finally {
         probe.remove();
       }

@@ -37,24 +37,21 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
       - name: Lint
+        if: runner.os == 'Linux'
         run: npm run lint
       - name: Check formatting
+        if: runner.os == 'Linux'
         run: npm run format:check
       - name: Run unit tests
         run: npm run test:unit
       - name: Check package contents
+        if: runner.os == 'Linux'
         run: npm pack --dry-run
 
   integration:
-    # Run the Jasmine spec suite inside a real Lumine build. The specs use the
-    # editor runtime (the watchFile path-watcher that replaced the removed File
-    # API, and the package asset contracts), so this is the single place they run
-    # in CI.
-    name: Lumine integration specs
+    name: Lumine integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      LUMINE_JASMINE_REPORTER: list
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +94,7 @@ jobs:
       - name: Rebuild native modules for Electron
         working-directory: lumine
         run: npm run build
-      - name: Run the Jasmine spec suite
+      - name: Run integration tests in the editor
         working-directory: lumine
         timeout-minutes: 20
-        run: xvfb-run --auto-servernum npm start -- --test ../pdf-view/spec
+        run: xvfb-run --auto-servernum node script/test-renderer.js ../pdf-view/test/integration
