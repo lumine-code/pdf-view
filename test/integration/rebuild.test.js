@@ -296,6 +296,63 @@ describe("PDF viewing while a compiler replaces its output", () => {
   );
 
   it(
+    "recovers silently when a compiler finishes writing without another file event",
+    { timeout: 30000 },
+    async ({ mock }) => {
+      const file = await open();
+      const previous = viewer.document;
+      scrollToPage(4);
+      await rendered(4);
+      const reportError = mock.method(viewer, "showError");
+      const reload = mock.method(viewer, "reload");
+      lumine.config.set("pdf-view.autoRefresh", true);
+      fs.writeFileSync(file, "%PDF-1.7\n");
+      await conditionPromise(() => reload.mock.callCount(), "automatic reload", 10000);
+      await assert.rejects(reload.mock.calls[0].result, { name: "InvalidPDFException" });
+      assert.equal(viewer.document, previous);
+      assert.equal(viewer.statusElement.hidden, true);
+      assert.equal(await viewer.whenReady(), viewer);
+
+      // The first write was observed, but the final notification is lost.
+      viewer.fileObservation.dispose();
+      await viewer.fileObservation.closed;
+      fs.writeFileSync(file, createPdf({ pages: 6 }));
+      await conditionPromise(() => previous.closed, "automatic recovery", 10000);
+      await rendered(4);
+      assert.equal(viewer.getPageCount(), 6);
+      assert.equal(viewer.getCurrentPage(), 4);
+      assert.equal(viewer.statusElement.hidden, true);
+      assert.equal(reportError.mock.callCount(), 0);
+    },
+  );
+
+  it(
+    "reports a persistently invalid replacement once and detects a late repair without reparsing it repeatedly",
+    { timeout: 30000 },
+    async ({ mock }) => {
+      const file = await open();
+      const previous = viewer.document;
+      viewer.fileObservation.dispose();
+      await viewer.fileObservation.closed;
+      const reload = mock.method(viewer, "reload");
+      lumine.config.set("pdf-view.autoRefresh", true);
+      fs.truncateSync(file);
+      viewer.scheduleRefresh();
+      await conditionPromise(() => viewer.error, "persistent reload failure", 10000);
+      assert.equal(viewer.document, previous);
+      assert.match(viewer.statusElement.textContent, /Showing the previous version/);
+      assert.equal(reload.mock.callCount(), 3);
+
+      fs.writeFileSync(file, createPdf({ pages: 2 }));
+      await conditionPromise(() => previous.closed, "late replacement", 12000);
+      assert.equal(reload.mock.callCount(), 4);
+      assert.equal(viewer.error, null);
+      assert.equal(viewer.statusElement.hidden, true);
+      assert.equal(viewer.getPageCount(), 2);
+    },
+  );
+
+  it(
     "keeps the displayed generation usable while a replacement is pending and freezes the replacement's bytes too",
     { timeout: 60000 },
     async ({ mock }) => {
