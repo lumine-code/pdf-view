@@ -327,6 +327,25 @@ describe("PDF scrolling", () => {
     assert.equal(viewer.scrollAnimation.frame, null);
   });
 
+  it("leaves ordinary wheel input to Chromium and only cancels armed modifier gestures", ({
+    mock,
+  }) => {
+    const zoom = mock.method(viewer, "zoomBy", () => {});
+    const scroll = mock.method(viewer, "scrollBy", () => {});
+    const plain = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
+    viewer.viewport.dispatchEvent(plain);
+    assert.equal(plain.defaultPrevented, false);
+    const alt = new WheelEvent("wheel", { altKey: true, cancelable: true, deltaY: 100 });
+    viewer.handleWheel(alt, false);
+    assert.equal(alt.defaultPrevented, false);
+    assert.equal(scroll.mock.callCount(), 0);
+    assert.equal(zoom.mock.callCount(), 0);
+    const ctrl = new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -10 });
+    viewer.viewport.dispatchEvent(ctrl);
+    assert.equal(ctrl.defaultPrevented, true);
+    assert.equal(zoom.mock.callCount(), 1);
+  });
+
   it("smoothly accumulates Alt wheel bursts on both axes without changing zoom or focus", async () => {
     lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollLeft = 120;
