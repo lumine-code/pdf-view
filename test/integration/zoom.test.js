@@ -555,8 +555,8 @@ describe("PDF adaptive width zoom", () => {
   it("defers fitting a wider sheet across a pause between precise step pixels", async () => {
     const viewer = await mixedSheets();
     setMotion(viewer);
-    lumine.config.set("editor.smoothScrolling", true);
-    lumine.config.set("editor.commandScrollDistance", 1 / 64);
+    lumine.config.set("core.smoothScrolling", true);
+    lumine.config.set("core.commandScrollDistance", 1 / 64);
     const { viewport, pdfViewer, pageScroller } = viewer;
     viewer.focus();
     const initial = pdfViewer.currentScale;
@@ -608,8 +608,7 @@ describe("PDF adaptive width zoom", () => {
       const event = new WheelEvent("wheel", {
         altKey: true,
         cancelable: true,
-        deltaY:
-          (target - viewport.scrollTop) / lumine.config.get("editor.altWheelScrollMultiplier"),
+        deltaY: (target - viewport.scrollTop) / lumine.config.get("core.altWheelScrollMultiplier"),
       });
       const finished = viewer.handleWheel(event);
       assert.equal(event.defaultPrevented, true);

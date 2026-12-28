@@ -89,8 +89,8 @@ describe("PDF scrolling", () => {
   }
 
   it("scrolls by normal and precise steps without replacing page navigation", async () => {
-    lumine.config.set("editor.smoothScrolling", false);
-    lumine.config.set("editor.commandScrollDistance", 0.25);
+    lumine.config.set("core.smoothScrolling", false);
+    lumine.config.set("core.commandScrollDistance", 0.25);
     const port = viewer.viewport;
     viewer.focus();
     port.scrollTop = 200;
@@ -328,7 +328,7 @@ describe("PDF scrolling", () => {
   });
 
   it("smoothly accumulates Alt wheel bursts on both axes without changing zoom or focus", async () => {
-    lumine.config.set("editor.altWheelScrollMultiplier", 8);
+    lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollLeft = 120;
     viewer.viewport.scrollTop = 200;
     viewer.toolbar.pageInput.focus();
@@ -368,7 +368,7 @@ describe("PDF scrolling", () => {
       [2, 2, false],
       [0, 8, true],
     ]) {
-      lumine.config.set("editor.altWheelScrollMultiplier", multiplier);
+      lumine.config.set("core.altWheelScrollMultiplier", multiplier);
       viewer.viewport.scrollLeft = 100;
       viewer.viewport.scrollTop = 100;
       const deltaX = shiftKey ? 2 : 0.05;
@@ -396,7 +396,7 @@ describe("PDF scrolling", () => {
   });
 
   it("accepts queued reversals at the start edge and finishes outward bursts at the end edge", async () => {
-    lumine.config.set("editor.altWheelScrollMultiplier", 8);
+    lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollLeft = 0;
     viewer.viewport.scrollTop = 0;
     const wheel = (deltaX, deltaY) => {
@@ -441,7 +441,7 @@ describe("PDF scrolling", () => {
   });
 
   it("retains fractional touchpad distances through a wheel burst", async () => {
-    lumine.config.set("editor.altWheelScrollMultiplier", 8);
+    lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollLeft = 20;
     viewer.viewport.scrollTop = 20;
     for (let index = 0; index < 10; index++) {
@@ -463,12 +463,12 @@ describe("PDF scrolling", () => {
   });
 
   it("keeps native wheel behavior when the boost is disabled or the PDF cannot scroll", () => {
-    lumine.config.set("editor.altWheelScrollMultiplier", 1);
+    lumine.config.set("core.altWheelScrollMultiplier", 1);
     const disabled = new WheelEvent("wheel", { altKey: true, deltaY: 40, cancelable: true });
     viewer.handleWheel(disabled);
     assert.equal(disabled.defaultPrevented, false);
     assert.equal(viewer.scrollAnimation.active, false);
-    lumine.config.set("editor.altWheelScrollMultiplier", 8);
+    lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollTop = 0;
     const edge = new WheelEvent("wheel", { altKey: true, deltaY: -40, cancelable: true });
     viewer.handleWheel(edge);
