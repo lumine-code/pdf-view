@@ -157,6 +157,110 @@ describe("PDF viewer ownership and service lifetimes", () => {
     assert.equal(viewers.size, 0);
   });
 
+  it("detaches immediately but finishes queued pages before closing their worker", async () => {
+    const viewer = createViewer();
+    viewer.element.style.cssText = "position:absolute;width:700px;height:340px;top:0;left:0";
+    await lumine.workspace.open(viewer);
+    await viewer.whenReady();
+    const owner = viewer.document;
+    const page = viewer.pdfDocument.getPage(3);
+    assert.ok(owner.pageRequests.has(page));
+    const closed = viewer.destroy();
+    assert.equal(viewer.element.isConnected, false);
+    assert.equal(owner.closed, false);
+    const [result] = await Promise.all([page, closed]);
+    assert.equal(result.pageNumber, 3);
+    assert.equal(owner.pageRequests.size, 0);
+    assert.equal(owner.closed, true);
+    assert.equal(owner.handle, null);
+  });
+
+  it("resumes a retained PDF at both offsets without a resize or a hidden focus change", async (t) => {
+    const workspace = lumine.workspace;
+    const root = workspace.getElement();
+    const previous = root.style.cssText;
+    root.style.cssText = "position:fixed;left:8px;top:8px;width:760px;height:520px";
+    t.after(() => {
+      root.style.cssText = previous;
+    });
+    const other = await workspace.open();
+    const viewer = createViewer();
+    viewer.element.style.cssText = "position:absolute;width:700px;height:340px;top:0;left:0";
+    await workspace.open(viewer);
+    await viewer.whenReady();
+    await viewer.setScale(2);
+    const pane = workspace.paneForItem(viewer);
+    viewer.viewport.scrollTo(120, 520);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    viewer.focus();
+    pane.activateItem(other);
+    other.getElement().focus();
+    assert.equal(viewer.element.hasAttribute("data-pane-layout-inactive"), true);
+    assert.equal(viewer.hasLayout(), false);
+    assert.equal(viewer.viewport.checkVisibility(), false);
+    const render = t.mock.method(viewer.pdfViewer.renderingQueue, "renderHighestPriority");
+    viewer.pdfViewer.update();
+    assert.equal(render.mock.callCount(), 0);
+    const active = document.activeElement;
+    viewer.element.focus();
+    assert.equal(document.activeElement, active);
+    const controller = new AbortController();
+    let restored = false;
+    const wait = viewer.waitForLayout(controller.signal).then(() => {
+      restored = true;
+    });
+    try {
+      await new Promise(requestAnimationFrame);
+      assert.equal(restored, false);
+      pane.activateItem(viewer);
+      await window.waitForFrames(() => restored && viewer.pageFrames.childElementCount > 0);
+      assert.ok(render.mock.callCount() > 0);
+      assert.equal(document.activeElement, viewer.viewport);
+      assert.equal(viewer.hasLayout(), true);
+      assert.equal(viewer.viewport.scrollLeft, 120);
+      assert.equal(viewer.viewport.scrollTop, 520);
+    } finally {
+      controller.abort();
+      await wait.catch(() => {});
+    }
+  });
+
+  it("observes selection only in the document that owns the focused PDF", async ({ mock }) => {
+    const viewer = createViewer();
+    viewer.element.style.cssText = "position:absolute;width:700px;height:340px;top:0;left:0";
+    await lumine.workspace.open(viewer);
+    await viewer.whenReady();
+    const invalidate = mock.method(lumine.commands, "invalidateAvailability", () => {});
+    const selection = (owner, expected) => {
+      invalidate.mock.resetCalls();
+      owner.dispatchEvent(new owner.defaultView.Event("selectionchange"));
+      assert.equal(invalidate.mock.callCount(), expected);
+      if (expected) assert.equal(invalidate.mock.calls[0].arguments[0].target, viewer.element);
+    };
+    viewer.focus();
+    selection(document, 1);
+    try {
+      const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(viewer));
+      const owner = extra.getDocument();
+      viewer.focus();
+      assert.equal(owner.activeElement, viewer.viewport);
+      selection(document, 0);
+      selection(owner, 1);
+      const other = owner.createElement("button");
+      owner.body.append(other);
+      other.focus();
+      selection(owner, 0);
+      other.remove();
+      await lumine.workspace.attachWindow(extra);
+      viewer.focus();
+      selection(document, 1);
+      await viewer.destroy();
+      selection(document, 0);
+    } finally {
+      await lumine.workspace.discardEditorWindows();
+    }
+  });
+
   it("rebinds automatic fitting to the window that owns a detached PDF pane", async ({ mock }) => {
     const workspace = lumine.workspace;
     const viewer = createViewer();

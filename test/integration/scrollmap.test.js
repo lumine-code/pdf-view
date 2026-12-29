@@ -388,6 +388,23 @@ describe("PDF overview through scrollmap.widget", () => {
     assert.equal(widget.element.style.visibility, "");
   });
 
+  it("defers queued and new bookmark measurements until a retained PDF returns", async () => {
+    const widget = await create();
+    const getPage = viewer.pdfViewer.getPageView.mock;
+    getPage.resetCalls();
+    publish([{ level: 1, pageIndex: 1 }]);
+    viewer.element.setAttribute("data-pane-layout-inactive", "");
+    await flushDocumentReads();
+    publish([{ level: 1, pageIndex: 2 }]);
+    await flushDocumentReads();
+    assert.equal(getPage.callCount(), 0);
+    viewer.element.removeAttribute("data-pane-layout-inactive");
+    events.emit("view");
+    await flushDocumentReads();
+    assert.ok(getPage.callCount() > 0);
+    assert.equal(widget.items[0].prc, 75);
+  });
+
   it("observes bounded markers for matching pages without requesting text", async () => {
     metrics.total = 5000000;
     metrics.height = 100;

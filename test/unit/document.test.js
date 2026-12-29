@@ -147,7 +147,13 @@ test("retiring a detached document finishes its outstanding page before closing 
   }
 });
 
-test("destroying a document cancels a page blocked on an outstanding disk range", async () => {
+test("destroying a document cancels a page blocked on an outstanding disk range", () =>
+  verifyBlockedRangeCancellation("destroy"));
+
+test("closing a viewer also interrupts a stalled page during retirement", () =>
+  verifyBlockedRangeCancellation("retireOnClose"));
+
+async function verifyBlockedRangeCancellation(method) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pdf-view-pending-range-"));
   const file = path.join(directory, "document.pdf");
   await fs.writeFile(file, createPdf({ pages: 4, pagePadding: 1024 * 1024, pageTreeGroupSize: 1 }));
@@ -169,8 +175,10 @@ test("destroying a document cancels a page blocked on an outstanding disk range"
     await withTimeout(rangeStarted.promise, "The middle page did not request a disk range");
     assert.equal(document.pageRequests.size, 1);
 
-    await withTimeout(document.destroy(), "Document destruction waited for the blocked range");
-    const result = await pageResult;
+    const closing = document[method]();
+    assert.equal(document.closed, method === "destroy");
+    await withTimeout(closing, "Document destruction waited for the blocked range");
+    const result = await withTimeout(pageResult, "Blocked page was not cancelled");
     assert.equal(result.resolved, undefined);
     assert.match(result.error?.message || "", /terminated|destroyed|cancelled|aborted/i);
     assert.equal(document.pageRequests.size, 0);
@@ -181,7 +189,7 @@ test("destroying a document cancels a page blocked on an outstanding disk range"
     await document.destroy();
     await fs.rm(directory, { recursive: true, force: true });
   }
-});
+}
 
 async function withTimeout(promise, message) {
   let timer;

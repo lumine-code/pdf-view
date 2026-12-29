@@ -349,6 +349,121 @@ describe("PDF scrolling", () => {
     assert.equal(zoom.mock.callCount(), 1);
   });
 
+  it("keeps the hand bound to its pointer and retires it before any stale move", ({ mock }) => {
+    const port = viewer.viewport;
+    let captured;
+    mock.method(port, "setPointerCapture", (id) => {
+      captured = id;
+    });
+    mock.method(port, "hasPointerCapture", (id) => id === captured);
+    mock.method(port, "releasePointerCapture", () => {
+      captured = null;
+    });
+    const pointer = (type, options = {}) =>
+      port.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          clientX: 200,
+          clientY: 200,
+          pointerId: 7,
+          ...options,
+        }),
+      );
+    for (const end of ["blur", "focus", "lost", "release", "cancel", "tool", "window"]) {
+      viewer.executeCommand("hand-tool");
+      port.scrollLeft = port.scrollTop = 100;
+      pointer("pointerdown");
+      pointer("pointerup", { pointerId: 8, buttons: 0 });
+      pointer("pointercancel", { pointerId: 8 });
+      pointer("pointerup", { button: 2 });
+      assert.equal(captured, 7);
+      pointer("pointermove", { clientX: 175, clientY: 150 });
+      assert.equal(port.scrollLeft, 125);
+      assert.equal(port.scrollTop, 150);
+      port.scrollLeft += 20;
+      port.scrollTop += 120;
+      pointer("pointermove", { clientX: 185, clientY: 165 });
+      assert.equal(port.scrollLeft, 135);
+      assert.equal(port.scrollTop, 255);
+      if (end === "blur") window.dispatchEvent(new Event("blur"));
+      if (end === "focus") viewer.toolbar.scaleInput.focus();
+      if (end === "lost") {
+        captured = null;
+        pointer("lostpointercapture");
+      }
+      if (end === "release") pointer("pointermove", { buttons: 0 });
+      if (end === "cancel") pointer("pointercancel");
+      if (end === "tool") viewer.executeCommand("select-tool");
+      if (end === "window") viewer.prepareWindowChange();
+      assert.equal(captured, null);
+      assert.equal(viewer.element.classList.contains("is-panning"), false);
+      pointer("pointermove", { clientX: 30, clientY: 30 });
+      assert.equal(port.scrollLeft, 135);
+      assert.equal(port.scrollTop, 255);
+    }
+    viewer.executeCommand("hand-tool");
+    port.scrollLeft = port.scrollTop = 100;
+    pointer("pointerdown");
+    viewer.pagesElement.dispatchEvent(
+      new PointerEvent("lostpointercapture", { pointerId: 7, bubbles: true }),
+    );
+    assert.equal(captured, 7);
+    pointer("pointerup", { buttons: 0, clientX: 185, clientY: 165 });
+    assert.equal(captured, null);
+    assert.equal(port.scrollLeft, 115);
+    assert.equal(port.scrollTop, 135);
+
+    // A drag clamped at the edge must not eat the next wheel step or
+    // replay the overshoot when only one axis starts moving again.
+    port.scrollLeft = port.scrollTop = 0;
+    pointer("pointerdown");
+    pointer("pointermove", { clientX: 250, clientY: 250 });
+    port.scrollLeft = port.scrollTop = 120;
+    pointer("pointermove", { clientX: 250, clientY: 245 });
+    assert.equal(port.scrollLeft, 120);
+    assert.equal(port.scrollTop, 125);
+    pointer("pointerup", { buttons: 0, clientX: 245, clientY: 245 });
+    assert.equal(port.scrollLeft, 125);
+    assert.equal(port.scrollTop, 125);
+  });
+
+  it("releases capture if the owner changes tools while acquiring the hand", ({ mock }) => {
+    const port = viewer.viewport;
+    viewer.executeCommand("hand-tool");
+    mock.method(port, "setPointerCapture", () => viewer.executeCommand("select-tool"));
+    mock.method(port, "hasPointerCapture", () => true);
+    const release = mock.method(port, "releasePointerCapture", () => {});
+    port.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7, buttons: 1 }));
+    assert.equal(release.mock.callCount(), 1);
+    assert.equal(viewer.element.classList.contains("is-panning"), false);
+  });
+
+  it("focuses a grabbed PDF and retires a hand started during a reload", async ({ mock }) => {
+    const port = viewer.viewport;
+    viewer.executeCommand("hand-tool");
+    const reload = viewer.reload();
+    const outside = document.createElement("button");
+    viewer.element.append(outside);
+    outside.focus();
+    assert.equal(document.activeElement, outside);
+    mock.method(port, "setPointerCapture", () => {});
+    mock.method(port, "hasPointerCapture", () => true);
+    const release = mock.method(port, "releasePointerCapture", () => {});
+    const held = { pointerId: 7, buttons: 1, clientX: 120, clientY: 105 };
+    port.dispatchEvent(new PointerEvent("pointerdown", { ...held, cancelable: true }));
+    assert.equal(document.activeElement, port);
+    assert.equal(viewer.element.classList.contains("is-panning"), true);
+    await reload;
+    assert.equal(release.mock.callCount(), 1);
+    assert.equal(viewer.element.classList.contains("is-panning"), false);
+    const top = port.scrollTop;
+    port.dispatchEvent(new PointerEvent("pointermove", { ...held, clientY: 0 }));
+    assert.equal(port.scrollTop, top);
+  });
+
   it("keeps Auto Width and pending renders on horizontal Ctrl or Meta wheel input", async ({
     mock,
   }) => {

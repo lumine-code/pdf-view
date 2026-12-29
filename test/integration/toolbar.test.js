@@ -363,6 +363,7 @@ describe("PDF viewing controls", () => {
         bubbles: true,
         cancelable: true,
         button: 0,
+        buttons: 1,
         pointerId: 7,
         clientX: 300,
         clientY: 300,
@@ -371,6 +372,7 @@ describe("PDF viewing controls", () => {
     viewer.viewport.dispatchEvent(
       new PointerEvent("pointermove", {
         bubbles: true,
+        buttons: 1,
         pointerId: 7,
         clientX: 260,
         clientY: 250,
@@ -379,7 +381,11 @@ describe("PDF viewing controls", () => {
     assert.equal(viewer.viewport.scrollLeft, startLeft + 40);
     assert.equal(viewer.viewport.scrollTop, startTop + 50);
     assert.equal(viewer.element.classList.contains("is-panning"), true);
-    viewer.viewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7 }));
+    viewer.viewport.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, pointerId: 7, clientX: 260, clientY: 250 }),
+    );
+    assert.equal(viewer.viewport.scrollLeft, startLeft + 40);
+    assert.equal(viewer.viewport.scrollTop, startTop + 50);
     assertCalledWith(release, 7);
     assert.equal(viewer.element.classList.contains("is-panning"), false);
 
