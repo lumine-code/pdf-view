@@ -25,7 +25,6 @@ function makeView(pages, options = {}) {
     whenReady: () => Promise.resolve(),
     onDidLoad: (callback) => subscribe(events, "load", callback),
     onDidDestroy: (callback) => subscribe(events, "destroy", callback),
-    onDidChangeView: (callback) => subscribe(events, "change", callback),
   };
   const document = {
     numPages: pages.length,
@@ -45,7 +44,9 @@ function makeView(pages, options = {}) {
   const adapter = new PdfSearchAdapter(view);
   view.pdfDocument = document;
   adapter.setDocument(document);
-  return { adapter, document, view, reads, events, bus };
+  const reveal = (...ids) =>
+    adapter.setVisiblePages({ ids: new Set(ids), views: ids.map((id) => ({ id })) });
+  return { adapter, document, view, reads, events, bus, reveal };
 }
 
 function subscribe(events, event, callback) {
@@ -68,6 +69,85 @@ test("opening does not extract text; scanning keeps exact counts without occurre
   } finally {
     adapter.dispose();
   }
+});
+
+test("short pages share progress updates and reuse the render queue's visibility pass", async (t) => {
+  const { adapter, reads, reveal, bus } = makeView(Array(80).fill("hit"));
+  t.after(() => adapter.dispose());
+  const updates = [];
+  adapter.onDidUpdate(() => updates.push([adapter.isPending(), adapter.getResultCount()]));
+  adapter.onIsPageVisible = t.mock.fn();
+  reveal(1, 2);
+  await adapter.search({ findPattern: "hit" });
+  await Promise.all(adapter.presentationTasks.values());
+  assert.deepEqual(updates[0], [true, 0]);
+  assert.deepEqual(updates.at(-1), [false, 80]);
+  assert.ok(updates[1][1] > 0 && updates[1][1] < 80, "Report progress before the scan completes");
+  assert.ok(updates.length < 80, "Batch short pages");
+  assert.deepEqual([...adapter.presentedPages.keys()], [0, 1]);
+  reveal(1, 2);
+  bus.emit("textlayerrendered", { pageNumber: 1 });
+  assert.equal(adapter.onIsPageVisible.mock.callCount(), 0);
+  assert.equal(reads.length, 80, "A rebuilt layer reuses existing highlights after cache eviction");
+  await adapter.selectNext();
+  const repainted = [];
+  bus.on("updatetextlayermatches", ({ pageIndex }) => repainted.push(pageIndex));
+  await adapter.selectNext();
+  assert.deepEqual(repainted, [0, 1], "Moving the selection updates both text layers together");
+  assert.equal(reads.length, 80, "F3 reuses visible highlights without extracting the text again");
+
+  await adapter.search({ findPattern: "absent" });
+  reveal(2);
+  bus.emit("textlayerrendered", { pageNumber: 2 });
+  assert.equal(reads.length, 160, "Empty results do not need another text extraction");
+  assert.deepEqual(adapter.matchedPages, []);
+});
+
+test("the overview sees each matching page once when F3 overtakes the scan", async (t) => {
+  const gate = Promise.withResolvers();
+  const { adapter } = makeView(["hit", "miss", "hit hit"], {
+    page: 3,
+    beforePage: (page) => (page === 1 ? gate.promise : null),
+  });
+  t.after(() => adapter.dispose());
+  const scan = adapter.search({ findPattern: "hit" });
+  await adapter.selectNext();
+  assert.deepEqual(adapter.matchedPages, [2]);
+  assert.equal(adapter.getCurrentResultIndex(), -1);
+  gate.resolve();
+  await scan;
+  assert.deepEqual(adapter.matchedPages, [2, 0]);
+  assert.equal(adapter.getCurrentResultIndex(), 1);
+  assert.equal(adapter.getResultCount(), 3);
+});
+
+test("the scan bounds outstanding text requests and drops a cancelled batch", async (t) => {
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const { adapter, reads } = makeView(Array(100).fill("hit"), {
+    beforePage: (page) => {
+      if (page === 1) return;
+      started.resolve();
+      return gate.promise;
+    },
+  });
+  t.after(() => adapter.dispose());
+  const scan = adapter.search({ findPattern: "hit" });
+  try {
+    await started.promise;
+    assert.deepEqual(reads, [1, 2, 3, 4, 5]);
+    assert.equal(adapter.extractions.size, 4);
+    adapter.deactivate();
+    await scan;
+    assert.equal(adapter.waiters.size, 0);
+    assert.equal(adapter.counting.size, 0);
+  } finally {
+    gate.resolve();
+  }
+  await new Promise(setImmediate);
+  assert.equal(adapter.getResultCount(), 0);
+  assert.equal(adapter.extractions.size, 0);
+  assert.deepEqual(reads, [1, 2, 3, 4, 5]);
 });
 
 test("case, literal, regex and whole-word options match the panel's meanings", async () => {
@@ -110,11 +190,29 @@ test("empty regular-expression matches terminate and advance by Unicode code poi
     assert.equal((await adapter.selectNext()).found, true);
     assert.equal(adapter.getCurrentResultIndex(), 0);
     assert.equal(adapter.pageMatchesLength[0][0], 0);
+    await adapter.search({
+      findPattern: "(?=[\\p{Any}])",
+      useRegex: true,
+      getFindPatternRegex: () => /(?=[\p{Any}])/gv,
+    });
+    assert.equal(adapter.getResultCount(), 2);
     await adapter.search({ findPattern: "$", useRegex: true });
     assert.equal(adapter.getResultCount(), 1);
   } finally {
     adapter.dispose();
   }
+});
+
+test("a regex can navigate to a textless page without asking PDF.js to mark a missing text div", async (t) => {
+  const { adapter } = makeView([[]]);
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "^$", useRegex: true });
+  assert.equal(adapter.getResultCount(), 1);
+  assert.equal((await adapter.selectNext()).found, true);
+  assert.equal(adapter.getCurrentResultIndex(), 0);
+  assert.deepEqual(adapter.pageMatches[0], []);
+  assert.equal(adapter.selected.matchIdx, -1);
+  assert.equal(adapter.scrollRequest, null);
 });
 
 test("navigation starts at the visible page, reports exact ordinals and wraps", async () => {
@@ -152,18 +250,101 @@ test("a page jump supersedes F3 while it is still looking up the result", async 
 });
 
 test("a selected occurrence beyond the highlight budget remains highlighted", async () => {
-  const { adapter } = makeView(["hit ".repeat(10000)]);
+  const { adapter } = makeView(["hit ".repeat(10000), "hit"]);
   try {
     await adapter.search({ findPattern: "hit" });
     adapter.current = { page: 0, ordinal: 9998, index: 39992, length: 3 };
     await adapter.selectNext();
     assert.equal(adapter.getCurrentResultIndex(), 9999);
-    assert.equal(adapter.getResultCount(), 10000);
+    assert.equal(adapter.getResultCount(), 10001);
     assert.equal(adapter.pageMatches[0].length, 201);
     assert.equal(adapter.pageMatches[0][adapter.selected.matchIdx], 39996);
+    await adapter.selectNext();
+    assert.equal(adapter.getCurrentResultIndex(), 10000);
+    assert.equal(adapter.pageMatches[0].length, 200);
+    assert.equal(adapter.pageMatchesLength[0].length, 200);
   } finally {
     adapter.dispose();
   }
+});
+
+test("returning to cached sheets restores neighboring highlights and keeps the selection pinned", async (t) => {
+  const { adapter, view, reveal } = makeView(Array(9).fill("hit"));
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "hit" });
+  await adapter.selectNext();
+  for (let page = 2; page <= 9; page++) {
+    view.goToPage(page);
+    reveal(page);
+    await adapter.presentationTasks.get(page - 1);
+  }
+  assert.equal(adapter.presentedPages.size, 6);
+  assert.deepEqual(adapter.pageMatches[0], [0]);
+  assert.equal(adapter.pageMatches[1], undefined);
+  reveal(3, 2);
+  await Promise.all(adapter.presentationTasks.values());
+  assert.deepEqual(adapter.pageMatches[1], [0]);
+  assert.deepEqual(adapter.pageMatches[2], [0]);
+  assert.deepEqual(adapter.pageMatches[0], [0]);
+  await adapter.selectNext();
+  assert.equal(view.pdfViewer.currentPageNumber, 2);
+  assert.deepEqual(adapter.pageMatches[1], [0]);
+  assert.equal(adapter.getCurrentResultIndex(), 1);
+  assert.equal(adapter.presentedPages.size, 6);
+});
+
+test("sheets without matches leave room for a distant visible result", async (t) => {
+  const { adapter, reveal } = makeView([...Array(8).fill("miss"), "hit"]);
+  t.after(() => adapter.dispose());
+  reveal(1, 2, 3, 4, 5, 6, 7, 8, 9);
+  await adapter.search({ findPattern: "hit" });
+  await Promise.all(adapter.presentationTasks.values());
+  assert.deepEqual([...adapter.presentedPages.keys()], [8]);
+  assert.deepEqual(adapter.pageMatches[8], [0]);
+});
+
+test("a crowded viewport keeps visible highlights stable across repeated paints", async (t) => {
+  const { adapter, reveal, reads, bus } = makeView(Array(10).fill("hit"));
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "hit" });
+  await adapter.selectNext();
+  const pages = [4, 5, 6, 7, 8, 9, 10];
+  reveal(...pages);
+  await Promise.all(adapter.presentationTasks.values());
+  const before = reads.length;
+  const repainted = [];
+  bus.on("updatetextlayermatches", ({ pageIndex }) => repainted.push(pageIndex));
+  for (const pageNumber of pages) bus.emit("textlayerrendered", { pageNumber });
+  reveal(...pages);
+  await Promise.all(adapter.presentationTasks.values());
+  assert.equal(reads.length, before);
+  assert.deepEqual(repainted, []);
+  assert.deepEqual([...adapter.presentedPages.keys()].sort(), [0, 3, 4, 5, 6, 7]);
+  // The next exposed sheet should displace the one that left, even if a
+  // still visible sheet is older in the presentation cache.
+  reveal(4, 5, 6, 7, 9);
+  await Promise.all(adapter.presentationTasks.values());
+  assert.deepEqual(repainted, [7, 8]);
+});
+
+test("deactivation during a page jump cancels the cached selection before publication", async (t) => {
+  const { adapter, view } = makeView(["hit"]);
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "hit" });
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  view.goToPage = () => {
+    entered.resolve();
+    return gate.promise;
+  };
+  const next = adapter.selectNext();
+  await entered.promise;
+  adapter.deactivate();
+  gate.resolve();
+  assert.deepEqual(await next, { found: false, wrapped: null });
+  assert.equal(adapter.getCurrentResultIndex(), -1);
+  assert.equal(adapter.presentedPages.size, 0);
+  assert.equal(adapter.scrollRequest, null);
 });
 
 test("search newlines map to original PDF text item offsets for highlighting", async () => {
@@ -177,6 +358,23 @@ test("search newlines map to original PDF text item offsets for highlighting", a
   } finally {
     adapter.dispose();
   }
+});
+
+test("only inserted newlines shift the original offsets, including consecutive and trailing breaks", async (t) => {
+  const { adapter } = makeView([
+    [
+      { str: "", hasEOL: true },
+      { str: "ab" },
+      { str: "c", hasEOL: true },
+      { str: "", hasEOL: true },
+      { str: "x\ny", hasEOL: true },
+    ],
+  ]);
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "\\n|abc|x|y", useRegex: true });
+  await adapter.selectNext();
+  assert.deepEqual(adapter.pageMatches[0], [0, 0, 3, 3, 3, 4, 5, 6]);
+  assert.deepEqual(adapter.pageMatchesLength[0], [0, 3, 0, 0, 1, 1, 1, 0]);
 });
 
 test("a new query cancels obsolete scanning without restarting in-flight text extraction", async () => {
@@ -291,6 +489,20 @@ test("deactivation and disposal stop obsolete work and release listeners", async
   adapter.dispose();
   assert.equal(events.eventNames().length, 0);
   assert.equal(bus.eventNames().length, 0);
+});
+
+test("a background reload does not restart a deactivated search, but refresh can resume it", async (t) => {
+  const { adapter, events, document, reads } = makeView(["hit"]);
+  t.after(() => adapter.dispose());
+  await adapter.search({ findPattern: "hit" });
+  adapter.deactivate();
+  adapter.setDocument({ ...document });
+  events.emit("load");
+  assert.equal(adapter.highlightMatches, false);
+  assert.deepEqual(reads, [1]);
+  await adapter.refresh();
+  assert.equal(adapter.getResultCount(), 1);
+  assert.deepEqual(reads, [1, 1]);
 });
 
 test("destroying a replaced PDF worker does not report a stale extraction error", async () => {

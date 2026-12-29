@@ -188,6 +188,29 @@ describe("Large PDF page groups", () => {
     expectColumn();
   });
 
+  it("shares the cover geometry until a rotated placeholder leaves its grid", async ({ mock }) => {
+    await open({ rotation: 90 });
+    const sheet = page(200);
+    const next = page(201);
+    const reset = mock.method(sheet, "reset");
+    const { SpreadMode } = require("../../lib/pdfjs").getRuntime();
+    await viewer.setScale(0.625);
+    assert.ok(sheet.viewport === next.viewport, "Empty sheets share one scaled viewport");
+    await viewer.rotate(90);
+    assert.equal(reset.mock.callCount(), 0);
+    assert.ok(sheet.viewport === next.viewport, "Empty sheets share the rotated viewport");
+    assert.equal(sheet.viewport.rotation, 180);
+    expectSize(200, 612, 792);
+    expectColumn();
+    viewer.pdfViewer.spreadMode = SpreadMode.ODD;
+    expectSize(200, 612, 792);
+    viewer.pdfViewer.spreadMode = SpreadMode.NONE;
+    await jump(200);
+    assert.ok(sheet.viewport !== next.viewport, "Loaded paper owns its real coordinates");
+    expectSize(200, 612, 792);
+    expectSize(201, 612, 792);
+  });
+
   it("rerenders a previously visited rotated sheet at the new scale after eviction", async ({
     mock,
   }) => {

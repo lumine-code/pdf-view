@@ -433,6 +433,78 @@ test("named destination navigation waits for readiness and retains panel focus",
   assert.equal(focused, 0);
 });
 
+test("the overview observes bookmark metadata without reading the pane's layout", async (t) => {
+  const { item } = fixture([{ title: "Chapter", dest: [1, { name: "Fit" }] }]);
+  const adapter = new NavigationAdapter(() => true);
+  let reads = 0;
+  item.viewport = {
+    get scrollTop() {
+      reads++;
+      return 0;
+    },
+  };
+  item.pdfViewer = { getPageView: () => reads++ };
+  const publications = [];
+  const observation = adapter.observeHeaders(
+    item,
+    (headers, options) => publications.push({ headers, options }),
+    { trackPosition: false },
+  );
+  t.after(() => observation.dispose());
+  await until(() => publications.at(-1)?.options.loading === false);
+  assert.equal(publications.at(-1).headers[0].badge, 2);
+  item.emit("view", { location: { pageNumber: 2, top: 100 } });
+  assert.equal(publications.length, 2);
+  assert.equal(reads, 0);
+
+  // The navigation panel can still use the snapshot and track the current page.
+  item.location = { pageNumber: 2, top: 100 };
+  let current;
+  const panel = adapter.observeHeaders(item, (headers) => (current = headers[0]));
+  t.after(() => panel.dispose());
+  assert.equal(current?.currentCount, 1);
+});
+
+test("reuses dense bookmark positions until the PDF page viewport changes", async (t) => {
+  const outline = Array.from({ length: 128 }, (_, index) => ({
+    title: `Section ${index}`,
+    dest: [0, { name: "XYZ" }, 0, 995 - 4 * index, null],
+  }));
+  outline[20].items = [
+    { title: "First child", dest: outline[20].dest },
+    { title: "Second child", dest: outline[20].dest },
+  ];
+  const { item, updates, observe } = fixture(outline);
+  let conversions = 0;
+  attachPageGeometry(item, [0], {
+    convertY: (y) => {
+      conversions++;
+      return 1000 - y;
+    },
+  });
+  const page = item.pdfViewer.getPageView(0);
+  item.pdfViewer.getPageView = (index) => (index === 0 ? page : null);
+  item.location = { pageNumber: 1, top: 1000 };
+  const subscription = observe();
+  t.after(() => subscription.dispose());
+  await until(() => updates.at(-1)?.[127]?.badge === 1);
+  const headers = updates.at(-1);
+  const initial = conversions;
+  for (let index = 1; index <= 20; index++) {
+    item.viewport.scrollTop = 5 + 4 * index;
+    item.emit("view", { location: { pageNumber: 1, top: 1000 - item.viewport.scrollTop } });
+  }
+  assert.equal(conversions - initial, 20);
+  assert.equal(headers[20].children[0].currentCount, 1);
+  assert.equal(headers[20].children[1].currentCount, 0);
+  page.viewport = { ...page.viewport, convertToViewportPoint: (x, y) => [x, y] };
+  item.emit("view", { location: { pageNumber: 1, top: 500 } });
+  assert.equal(headers[20].children[0].currentCount, 0);
+  assert.equal(headers[124].currentCount, 1);
+  item.emit("view", { location: { pageNumber: 2, top: 1000 } });
+  assert.equal(headers[127].currentCount, 1);
+});
+
 test("current and ancestor markers follow PDF coordinates, avoiding redundant scroll publications", async () => {
   const { item, updates, notifications, observe } = fixture([
     {

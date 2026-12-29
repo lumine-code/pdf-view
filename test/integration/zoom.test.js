@@ -44,6 +44,39 @@ describe("PDF adaptive width zoom", () => {
     return attach(main.createViewer(file), width, height);
   }
 
+  it("keeps the painted canvas across interrupted zoom and rotation draws", async () => {
+    const viewer = await open();
+    const { pdfViewer, eventBus } = viewer;
+    const page = pdfViewer.getPageView(0);
+    const queue = pdfViewer.renderingQueue;
+    await window.waitForFrames(() => queue.isViewFinished(page), {
+      description: "first complete sheet",
+    });
+    const original = page.canvas;
+    const started = Promise.withResolvers();
+    eventBus.on("pagerender", () => started.resolve(), { once: true });
+    viewer.setScale(1.25);
+    await started.promise;
+    assert.ok(page.canvas !== original, "A new canvas is being drawn");
+    const hold = mock.method(queue, "renderView", () => false);
+    viewer.rotate(90);
+    for (let i = 0; i < 3; i++) {
+      await new Promise(requestAnimationFrame);
+      assert.ok(original.isConnected && original.width, "No blank sheet during redraw");
+      assert.match(original.style.transform, /rotate\(90deg\)/);
+      assert.equal(getComputedStyle(page.div, "::after").content, "none");
+    }
+    hold.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(() => queue.isViewFinished(page), {
+      description: "painted rotated sheet",
+    });
+    assert.equal(original.isConnected, false);
+    assert.equal(original.width, 0);
+    assert.equal(page.div.querySelectorAll("canvas").length, 1);
+    assert.ok(page.canvas.isConnected && page.canvas.width);
+  });
+
   async function waitForWidth(viewer, pageNumber = viewer.getCurrentPage()) {
     const page = await viewer.pdfDocument.getPage(pageNumber);
     const width = page.getViewport({

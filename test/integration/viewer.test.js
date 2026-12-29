@@ -476,6 +476,33 @@ describe("Native PDF view", () => {
     });
   }
 
+  it("holds the last complete picture when reloading during a page jump", async ({ mock }) => {
+    await open({ pages: 8 });
+    const { pdfViewer, viewport } = viewer;
+    const queue = pdfViewer.renderingQueue;
+    const pending = mock.method(queue, "renderView", () => false);
+    await viewer.goToPage(5);
+    const picture = viewer.navigationPreview.layer?.querySelector("canvas");
+    assert.ok(picture?.width);
+    const reloading = viewer.reload();
+    viewer.navigationPreview.expire();
+    assert.ok(picture.isConnected, "Keep the last painted sheet during the read");
+    await reloading;
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise(requestAnimationFrame);
+      assert.ok(picture.width && picture.checkVisibility({ checkOpacity: true }));
+      assert.equal(getComputedStyle(viewport).opacity, "0");
+    }
+    pending.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(() => queue.isViewFinished(pdfViewer.getPageView(4)), {
+      description: "new fifth page after the interrupted jump",
+    });
+    assert.equal(picture.isConnected, false);
+    assert.equal(viewer.pageClip.inert, false);
+    assert.equal(getComputedStyle(viewport).opacity, "1");
+  });
+
   it("gives a newer page jump precedence over a destination awaiting readiness", async () => {
     await open({ pages: 6 });
     const pending = viewer.scrollToPosition(3, 20, 400);

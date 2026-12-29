@@ -105,6 +105,32 @@ describe("Native PDF pending pane item reuse", () => {
     await conditionPromise(() => gate.document, "parsed replacement PDF before commit", 15000);
   }
 
+  it("keeps the previous picture until the new preview tab content is painted", async () => {
+    const viewer = await open(fixture("first.pdf"));
+    const { pdfViewer, viewport } = viewer;
+    const original = viewer.pagesElement.querySelector("canvas");
+    const bounds = original.getBoundingClientRect().toJSON();
+    const queue = pdfViewer.renderingQueue;
+    const hold = mock.method(queue, "renderView", () => false);
+    const next = fixture("second.pdf", { pages: 4 });
+    await track(viewer.reusePendingDocument(next, "#page=3"));
+    assert.equal(viewer.getCurrentPage(), 3);
+    for (let i = 0; i < 3; i++) {
+      await new Promise(requestAnimationFrame);
+      assert.ok(original.checkVisibility({ checkOpacity: true }), "No empty replacement frame");
+      assert.deepEqual(original.getBoundingClientRect().toJSON(), bounds);
+      assert.equal(getComputedStyle(viewport).opacity, "0");
+    }
+    hold.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(() => queue.isViewFinished(pdfViewer.getPageView(2)), {
+      description: "destination sheet of the new preview",
+    });
+    assert.equal(original.isConnected, false);
+    assert.equal(getComputedStyle(viewport).opacity, "1");
+    assert.equal(viewer.pageClip.inert, false);
+  });
+
   it(
     "retains the pane, tab position and native surface while updating the document address",
     { timeout: 30000 },

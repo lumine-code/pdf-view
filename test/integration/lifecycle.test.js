@@ -192,6 +192,8 @@ describe("PDF viewer ownership and service lifetimes", () => {
     const pane = workspace.paneForItem(viewer);
     viewer.viewport.scrollTo(120, 520);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const frame = viewer.pageFrames.firstElementChild;
+    assert.ok(frame, "The visible sheet has a frame");
     viewer.focus();
     pane.activateItem(other);
     other.getElement().focus();
@@ -212,6 +214,7 @@ describe("PDF viewer ownership and service lifetimes", () => {
     try {
       await new Promise(requestAnimationFrame);
       assert.equal(restored, false);
+      assert.ok(frame.isConnected, "Hiding a retained PDF preserves its anchors");
       pane.activateItem(viewer);
       await window.waitForFrames(() => restored && viewer.pageFrames.childElementCount > 0);
       assert.ok(render.mock.callCount() > 0);
@@ -219,10 +222,34 @@ describe("PDF viewer ownership and service lifetimes", () => {
       assert.equal(viewer.hasLayout(), true);
       assert.equal(viewer.viewport.scrollLeft, 120);
       assert.equal(viewer.viewport.scrollTop, 520);
+      assert.ok(viewer.pageFrames.firstElementChild === frame, "Reuse the visible page frame");
     } finally {
       controller.abort();
       await wait.catch(() => {});
     }
+  });
+
+  it("retires zoom frames before they can measure a hidden pane", async ({ mock }) => {
+    const other = await lumine.workspace.open();
+    const viewer = createViewer();
+    viewer.element.style.cssText = "position:absolute;width:700px;height:340px;top:0;left:0";
+    await lumine.workspace.open(viewer);
+    await viewer.whenReady();
+    const pane = lumine.workspace.paneForItem(viewer);
+    const preview = mock.method(viewer.pageLayout, "preview");
+    const zooming = viewer.setScale(2, { smooth: true });
+    const committed = viewer.pdfViewer.currentScale;
+    pane.activateItem(other);
+    await zooming;
+    assert.equal(viewer.zoomAnimation.active, false);
+    assert.equal(preview.mock.callCount(), 0);
+    assert.equal(viewer.pdfViewer.currentScale, committed);
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => viewer.hasLayout() && viewer.firstPaintAt, {
+      description: "return to the last committed PDF scale",
+    });
+    assert.equal(viewer.pagesElement.style.transform, "");
+    assert.equal(viewer.pdfViewer.currentScale, committed);
   });
 
   it("observes selection only in the document that owns the focused PDF", async ({ mock }) => {

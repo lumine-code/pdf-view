@@ -115,7 +115,7 @@ describe("PDF overview through scrollmap.widget", () => {
       searchAdapter: {
         highlightMatches: true,
         document: pdfDocument,
-        counts: [0, 2, 0],
+        matchedPages: [1],
         onDidUpdate: (callback) => watch(searchEvents, "update", callback),
         onDidChangeCurrentResult: (callback) => watch(searchEvents, "current", callback),
       },
@@ -163,6 +163,7 @@ describe("PDF overview through scrollmap.widget", () => {
   it("positions bookmarks from real page geometry without duplicating the native scroll thumb", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
+    assert.equal(navigation.observeHeaders.mock.calls[0].arguments[2].trackPosition, false);
     assert.equal(widget.element.parentNode, viewer.element);
     assert.equal(widget.element.classList.contains("pdf-view-scrollmap"), true);
     assert.equal(
@@ -188,6 +189,22 @@ describe("PDF overview through scrollmap.widget", () => {
     );
     assert.equal(widget.items.find((item) => item.cls === "marker-pdf-search").prc, 25);
     assert.equal(viewer.pdfDocument.getPage.mock.callCount(), 0);
+  });
+
+  it("uses the top edge of the rotated FitR rectangle for overview markers", async () => {
+    const widget = await create();
+    const destination = [0, { name: "FitR" }, 10, 100, 400, 450];
+    publish([{ level: 1, pageIndex: 0, resolvedDestination: destination }]);
+    for (const [rotation, convert] of [
+      [180, (x, y) => [500 - x, y]],
+      [270, (x, y) => [500 - y, 500 - x]],
+    ]) {
+      pageViews[0].viewport.convertToViewportPoint = convert;
+      viewer.pdfViewer.pagesRotation = rotation;
+      viewer.eventBus.emit("rotationchanging");
+      await flushDocumentReads();
+      assert.equal(widget.items[0].prc, 5);
+    }
   });
 
   it("defaults to top-level headings and reacts to depth changes including zero for all levels", async () => {
@@ -293,7 +310,7 @@ describe("PDF overview through scrollmap.widget", () => {
     const setItems = mock.method(widget, "setItems");
     viewer.pdfViewer.getPageView.mock.resetCalls();
     viewer.zoomAnimation = { active: true };
-    viewer.searchAdapter.counts = [0, 0, 1];
+    viewer.searchAdapter.matchedPages = [2];
     searchEvents.emit("update");
     viewer.eventBus.emit("scalechanging");
     await flushDocumentReads();
@@ -405,11 +422,68 @@ describe("PDF overview through scrollmap.widget", () => {
     assert.equal(widget.items[0].prc, 75);
   });
 
+  it("processes only new matches and replaces each marker once the earlier page is known", async ({
+    mock,
+  }) => {
+    metrics.height = 1;
+    const widget = await create();
+    const setItems = mock.method(widget, "setItems");
+    const markers = () => widget.items.filter((item) => item.cls === "marker-pdf-search");
+    const pages = viewer.searchAdapter.matchedPages;
+    const read = mock.fn(() => 1);
+    Object.defineProperty(pages, 0, { get: read });
+    assert.deepEqual(
+      markers().map(({ prc }) => prc),
+      [25],
+    );
+    pages.push(2);
+    searchEvents.emit("update");
+    await flushDocumentReads();
+    searchEvents.emit("current");
+    await flushDocumentReads();
+    assert.equal(setItems.mock.callCount(), 0);
+    pages.push(0);
+    searchEvents.emit("update");
+    await flushDocumentReads();
+    assert.equal(setItems.mock.callCount(), 1);
+    assert.deepEqual(
+      markers().map(({ prc }) => prc),
+      [0],
+    );
+    assert.equal(read.mock.callCount(), 0);
+    viewer.searchAdapter.matchedPages = [2];
+    searchEvents.emit("update");
+    await flushDocumentReads();
+    assert.equal(setItems.mock.callCount(), 2);
+    assert.deepEqual(
+      markers().map(({ prc }) => prc),
+      [75],
+    );
+  });
+
+  it("positions new results after a pane move without remeasuring earlier results", async () => {
+    const widget = await create();
+    viewer.pdfViewer.getPageView.mock.resetCalls();
+    viewer.viewport.getBoundingClientRect = () => ({ top: 100 });
+    pageViews[2].div.getBoundingClientRect = () => ({
+      top: 100 + 1500 - viewer.viewport.scrollTop,
+      height: 500,
+    });
+    viewer.searchAdapter.matchedPages.push(2);
+    searchEvents.emit("update");
+    await flushDocumentReads();
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 1);
+    assert.deepEqual(
+      widget.items.filter((item) => item.cls === "marker-pdf-search").map(({ prc }) => prc),
+      [25, 75],
+    );
+  });
+
   it("observes bounded markers for matching pages without requesting text", async () => {
     metrics.total = 5000000;
     metrics.height = 100;
     viewer.pdfDocument.numPages = 10000;
-    viewer.searchAdapter.counts = new Array(10000).fill(1);
+    viewer.searchAdapter.matchedPages = Array.from({ length: 10000 }, (_, index) => index);
     viewer.searchAdapter.pending = true;
     viewer.pdfViewer.getPageView.mock.mockImplementation((index) => ({
       div: {

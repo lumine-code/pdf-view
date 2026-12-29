@@ -114,6 +114,32 @@ describe("PDF text layers during rapid scrolling", () => {
     assert.equal(scheduler.pending.size, 0);
   });
 
+  it("parks pending text and canvas requests while another tab owns the pane", async () => {
+    const pane = lumine.workspace.paneForItem(viewer);
+    const other = await lumine.workspace.open(undefined, { activateItem: false });
+    await pauseAtLink();
+    const canvas = page.canvas;
+    const stream = mock.method(page.textLayer.pdfPage, "streamTextContent");
+    pane.activateItem(other);
+    assert.equal(viewer.paneInactive, true);
+    const visible = mock.method(viewer.pdfViewer, "_getVisiblePages");
+    // Both the quiet timer and a completed draw can arrive after the switch.
+    scheduler.reset();
+    viewer.pdfViewer.renderingQueue.renderHighestPriority();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.equal(stream.mock.callCount(), 0);
+    assert.equal(visible.mock.callCount(), 0);
+    assert.equal(scheduler.frame.pending, false);
+    pane.activateItem(viewer);
+    await conditionPromise(
+      () => page.div.querySelector('.annotationLayer a[href="https://example.org/6"]'),
+      "deferred link after tab return",
+    );
+    assert.ok(page.canvas === canvas, "Returning preserves the original canvas");
+    assert.equal(scheduler.pending.size, 0);
+  });
+
   it("does not defer a single jump or text needed by an active search", async () => {
     viewer.viewport.scrollTop = page.div.offsetTop;
     viewer.viewport.dispatchEvent(new Event("scroll"));
