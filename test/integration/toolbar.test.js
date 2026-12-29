@@ -691,6 +691,26 @@ describe("PDF viewing controls", () => {
     assert.ok(page.top < controls.bottom);
   });
 
+  it("keeps the right edge of Last page clickable beside the document scrollbar", async () => {
+    const root = lumine.workspace.getElement();
+    document.body.append(root);
+    try {
+      await open(3);
+      viewer.element.style.cssText =
+        "position:fixed;left:0;top:0;width:520px;height:340px;z-index:10000";
+      const { group, buttons } = viewer.toolbar;
+      await window.waitForFrames(() => group.classList.contains("lumine-scrollport"));
+      const last = buttons.get("last-page");
+      const { right, top, height } = last.getBoundingClientRect();
+      const target = document.elementFromPoint(right - 3, top + height / 2);
+      assert.equal(target?.dataset.action, "last-page");
+      target.click();
+      assert.equal(viewer.getCurrentPage(), 3);
+    } finally {
+      window.attachToDOM(root);
+    }
+  });
+
   it("orders only the requested page and zoom controls", async () => {
     await open(3);
     const order = [...viewer.toolbar.group.children].map((element) =>
