@@ -341,6 +341,9 @@ describe("PDF scrolling", () => {
     assert.equal(scroll.mock.callCount(), 0);
     assert.equal(zoom.mock.callCount(), 0);
     const ctrl = new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -10 });
+    viewer.handleWheel(ctrl, false);
+    assert.equal(ctrl.defaultPrevented, false);
+    assert.equal(zoom.mock.callCount(), 0);
     viewer.viewport.dispatchEvent(ctrl);
     assert.equal(ctrl.defaultPrevented, true);
     assert.equal(zoom.mock.callCount(), 1);
@@ -419,16 +422,16 @@ describe("PDF scrolling", () => {
     viewer.element.ownerDocument.defaultView.matchMedia.mock.mockImplementation(() => ({
       matches: true,
     }));
-    for (const [deltaMode, multiplier, shiftKey] of [
-      [1, 4, false],
-      [2, 2, false],
-      [0, 8, true],
+    for (const [deltaMode, multiplier, shiftKey, deltaX, deltaY] of [
+      [1, 4, false, 0.05, 0.1],
+      [2, 2, false, 0.05, 0.1],
+      [0, 8, true, 0, 5],
+      [0, 8, true, 2, 0],
+      [0, 8, true, 2, 5],
     ]) {
       lumine.config.set("core.altWheelScrollMultiplier", multiplier);
       viewer.viewport.scrollLeft = 100;
       viewer.viewport.scrollTop = 100;
-      const deltaX = shiftKey ? 2 : 0.05;
-      const deltaY = shiftKey ? 5 : 0.1;
       const event = new WheelEvent("wheel", {
         bubbles: true,
         cancelable: true,
@@ -442,7 +445,7 @@ describe("PDF scrolling", () => {
         deltaX * (deltaMode === 1 ? 16 : deltaMode === 2 ? viewer.viewport.clientWidth : 1);
       let top =
         deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? viewer.viewport.clientHeight : 1);
-      if (shiftKey && process.platform !== "darwin") [left, top] = [top, left];
+      if (shiftKey && process.platform !== "darwin" && !deltaX) [left, top] = [top, 0];
       viewer.viewport.dispatchEvent(event);
       assert.equal(event.defaultPrevented, true);
       assert.ok(Math.abs(viewer.viewport.scrollLeft - (100 + left * multiplier)) < 1);

@@ -7,7 +7,7 @@ const path = require("node:path");
 const { createPdf } = require("../helpers/pdf-fixture");
 
 describe("PDF pane resizing", () => {
-  let directory, root, previousStyle, pane, viewer, page;
+  let directory, root, previousStyle, pane, viewer, page, pointer;
 
   beforeEach(async () => {
     const main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
@@ -55,16 +55,22 @@ describe("PDF pane resizing", () => {
 
   function start() {
     const handle = pane.getElement().nextElementSibling;
-    handle.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1 }));
+    // The divider preserves the grab offset. Start on its actual seam,
+    // including the second drag after the first one changed the pane width.
+    const rect = handle.getBoundingClientRect();
+    pointer = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    handle.dispatchEvent(new MouseEvent("mousedown", { ...pointer, button: 0, buttons: 1 }));
   }
 
   function move(width) {
-    const clientX = pane.getElement().getBoundingClientRect().left + width;
-    document.dispatchEvent(new MouseEvent("mousemove", { clientX, button: 0, buttons: 1 }));
+    pointer.clientX = pane.getElement().getBoundingClientRect().left + width;
+    document.dispatchEvent(new MouseEvent("mousemove", { ...pointer, button: 0, buttons: 1 }));
   }
 
   function release() {
-    document.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+    if (!pointer) return;
+    document.dispatchEvent(new MouseEvent("mouseup", { ...pointer, button: 0 }));
+    pointer = null;
   }
 
   function readingPoint() {
