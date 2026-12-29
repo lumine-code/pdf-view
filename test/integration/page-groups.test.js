@@ -117,6 +117,20 @@ describe("Large PDF page groups", () => {
     }
   }
 
+  it("limits loading labels to nearby sheets while preserving distant paper edges", async () => {
+    await open();
+    const sheet = page(200).div;
+    const label = () => getComputedStyle(sheet, "::after").content;
+    assert.equal(label(), "none");
+    assert.match(getComputedStyle(sheet).boxShadow, /inset/);
+    viewer.viewport.scrollTop = sheet.offsetTop;
+    viewer.frames.update();
+    assert.equal(label(), '"Loading page 200…"');
+    viewer.viewport.scrollTop = 0;
+    viewer.frames.update();
+    assert.equal(label(), "none");
+  });
+
   it("scales empty sheets across block boundaries without resetting each page", async ({
     mock,
   }) => {

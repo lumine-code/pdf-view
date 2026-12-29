@@ -62,6 +62,46 @@ describe("PDF background and paper edges", () => {
     assert.equal(getComputedStyle(page).backgroundColor, "rgb(255, 255, 255)");
   });
 
+  it("marks a sheet reached by a fast scroll until PDF.js presents its canvas", async () => {
+    await mount(816, 800, 17);
+    await viewer.whenReady();
+    const { viewport, pdfViewer } = viewer;
+    const page = pdfViewer.getPageView(9);
+    const sheet = page.div;
+    const placeholder = () => getComputedStyle(sheet, "::after");
+    const scrollHeight = viewport.scrollHeight;
+    viewport.scrollTop = sheet.offsetTop;
+    // The native scroll can reach a sheet before PDF.js updates its queue.
+    assert.equal(sheet.style.anchorName, "");
+    assert.equal(sheet.querySelector("canvas"), null);
+    assert.equal(placeholder().content, '"Loading page 10…"');
+    assert.match(getComputedStyle(sheet).boxShadow, /inset/);
+    assert.equal(placeholder().pointerEvents, "none");
+
+    // PDF.js marks the sheet loaded when drawing starts, before the first paint.
+    let started;
+    viewer.eventBus.on("pagerender", ({ source }) => {
+      if (source !== page) return;
+      started = {
+        canvas: sheet.querySelector("canvas"),
+        content: placeholder().content,
+        background: placeholder().backgroundImage,
+      };
+    });
+    pdfViewer.update();
+    await conditionPromise(() => page.renderingState === 3, "tenth sheet rendered");
+    assert.deepEqual(started, {
+      canvas: null,
+      content: '"Loading page 10…"',
+      background: "none",
+    });
+    assert.ok(sheet.querySelector(".canvasWrapper > canvas"));
+    assert.equal(placeholder().content, "none");
+    assert.equal(getComputedStyle(sheet).boxShadow, "none");
+    assert.equal(viewport.scrollHeight, scrollHeight);
+    assert.equal(viewport.scrollWidth, viewport.clientWidth);
+  });
+
   it("keeps the paper itself border-free without changing canvas geometry", async () => {
     await mount();
     await viewer.whenReady();

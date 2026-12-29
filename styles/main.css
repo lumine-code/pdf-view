@@ -84,6 +84,26 @@
   transition: filter 200ms ease-in-out;
 }
 
+/* A scroll can outrun both the anchored frames and PDF.js's render queue.
+   Replace its delayed spinner until there is an actual canvas on the sheet. */
+.pdf-view .pdfViewer .page:not(:has(> .canvasWrapper > canvas)) {
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 25%);
+
+  &::after {
+    content: "Loading page " attr(data-page-number) "…";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    contain: strict;
+    color: rgb(0 0 0 / 60%);
+    background: none;
+    transition: none;
+    pointer-events: none;
+    user-select: none;
+  }
+}
+
 .pdf-view .pdf-view-page-group {
   /* Keep the same gap as PDF.js's borderless vertical layout. */
   --pdf-view-page-gap: 10px;
@@ -94,6 +114,11 @@
 .pdf-view .pdf-view-page-group > .page {
   grid-column: 1 / -1;
   margin-bottom: var(--pdf-view-page-gap);
+}
+
+/* Avoid laying out thousands of offscreen labels on each scale change. */
+.pdf-view .pdfViewer .pdf-view-page-group > .page:not(.pdf-view-framed-page)::after {
+  content: none;
 }
 
 .pdf-view .pdf-view-page-group > .page:not(.pdf-view-individual-page) {
