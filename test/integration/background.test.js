@@ -66,6 +66,7 @@ describe("PDF background and paper edges", () => {
     await mount(816, 800, 17);
     await viewer.whenReady();
     const { viewport, pdfViewer } = viewer;
+    assert.equal(viewport.clientWidth, 816);
     const page = pdfViewer.getPageView(9);
     const sheet = page.div;
     const placeholder = () => getComputedStyle(sheet, "::after");
