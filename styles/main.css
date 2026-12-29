@@ -86,6 +86,10 @@
 
 /* A scroll can outrun both the anchored frames and PDF.js's render queue.
    Replace its delayed spinner until there is an actual canvas on the sheet. */
+.pdf-view .pdfViewer .page.loadingIcon::after {
+  content: none;
+}
+
 .pdf-view .pdfViewer .page:not(:has(> .canvasWrapper > canvas)) {
   /* Match the external outline until the regular clipped frame takes over. */
   &:not(.pdf-view-framed-page) {

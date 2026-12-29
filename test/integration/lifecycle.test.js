@@ -179,7 +179,12 @@ describe("PDF viewer ownership and service lifetimes", () => {
       extraWindow.dispatchEvent(new extraWindow.Event("resize"));
       const page = await viewer.pdfDocument.getPage(viewer.getCurrentPage());
       const width = page.getViewport({ scale: 96 / 72 }).width;
-      assertClose(viewer.pdfViewer.currentScale, viewer.viewport.clientWidth / width, 5);
+      const expected = viewer.viewport.clientWidth / width;
+      assertClose(viewer.getViewState().displayScale, expected, 5);
+      const sheet = viewer.pdfViewer.getPageView(viewer.getCurrentPage() - 1).div;
+      assert.ok(Math.abs(sheet.getBoundingClientRect().width - viewer.viewport.clientWidth) < 2);
+      await conditionPromise(() => !viewer.resizePreview.active, "detached window fit committed");
+      assertClose(viewer.pdfViewer.currentScale, expected, 5);
       assert.equal(viewer.captureView().scaleValue, "page-width");
 
       await workspace.attachWindow(extra);

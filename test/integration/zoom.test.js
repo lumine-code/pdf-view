@@ -192,6 +192,79 @@ describe("PDF adaptive width zoom", () => {
     assert.equal(layout.mock.callCount(), 0);
   });
 
+  it("previews window resizes across a page gap and restores the reading point", async () => {
+    const viewer = await open(500, 400, { pages: 12 });
+    const { viewport, pdfViewer } = viewer;
+    await viewer.setScale("page-width");
+    const previous = pdfViewer.getPageView(4);
+    const page = pdfViewer.getPageView(5);
+    viewport.scrollTop = page.div.offsetTop - 140;
+    await waitForCanvas(page);
+    await waitForCanvas(previous);
+    await twoFrames();
+    assert.equal(viewer.getCurrentPage(), 6);
+    const original = viewport.scrollTop;
+    const refresh = mock.method(pdfViewer, "refresh");
+    const overlays = [];
+    viewer.eventBus.on("pagerender", ({ source }) => {
+      if (source === page && page.div.querySelector(".canvasWrapper > canvas"))
+        overlays.push(getComputedStyle(page.div, "::after").content);
+    });
+    const resize = (width, height) => {
+      viewer.element.style.width = `${width}px`;
+      viewer.element.style.height = `${height}px`;
+      window.dispatchEvent(new Event("resize"));
+      expectVisibleWidth(viewer, 6);
+      const gap =
+        page.div.getBoundingClientRect().top - previous.div.getBoundingClientRect().bottom;
+      assertClose(gap, 10, 0);
+    };
+    const canvas = page.canvas;
+    resize(710, 580);
+    resize(1000, 660);
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.ok(canvas.isConnected);
+    const preview = page.div.getBoundingClientRect().top;
+    await waitForPreset(viewer, "page-width", 6);
+    await waitForCanvas(page);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.deepEqual(overlays, ["none"]);
+    assert.ok(Math.abs(page.div.getBoundingClientRect().top - preview) < 2);
+    assert.equal(previous.div.style.translate, "");
+    resize(500, 400);
+    await waitForPreset(viewer, "page-width", 6);
+    assert.ok(Math.abs(viewport.scrollTop - original) < 2);
+    assert.equal(refresh.mock.callCount(), 2);
+  });
+
+  it("retires the window preview when zoom changes or the viewer closes", async () => {
+    const viewer = await open(500, 400, { pages: 5 });
+    const page = viewer.pdfViewer.getPageView(0);
+    await waitForCanvas(page);
+    const resize = (width) => {
+      viewer.element.style.width = `${width}px`;
+      window.dispatchEvent(new Event("resize"));
+      assert.equal(viewer.resizePreview.active, true);
+    };
+    resize(650);
+    const displayed = viewer.getViewState().displayScale;
+    await viewer.zoomBy(1.1);
+    assertClose(viewer.pdfViewer.currentScale, displayed * 1.1, 5);
+    assert.equal(viewer.resizePreview.active, false);
+    await viewer.setScale("page-width");
+    await waitForCanvas(page);
+    resize(620);
+    viewer.setScale(0.75);
+    assert.equal(viewer.resizePreview.active, false);
+    assert.equal(viewer.pagesElement.style.transform, "");
+    await viewer.setScale("page-width");
+    await waitForCanvas(page);
+    resize(580);
+    await viewer.destroy();
+    assert.equal(viewer.resizePreview.active, false);
+    assert.equal(viewer.pagesElement.style.transform, "");
+  });
+
   it("refits a pane when the native window changes size without user input", async () => {
     const originalSize = await lumine.window.getSize();
     const viewer = await open();
