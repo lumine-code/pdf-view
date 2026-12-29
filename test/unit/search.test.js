@@ -137,6 +137,20 @@ test("navigation starts at the visible page, reports exact ordinals and wraps", 
   }
 });
 
+test("a page jump supersedes F3 while it is still looking up the result", async () => {
+  const { adapter, view } = makeView(["", "hit", ""]);
+  try {
+    await adapter.search({ findPattern: "hit" });
+    const pending = adapter.selectNext();
+    view.goToPage(3);
+    assert.deepEqual(await pending, { found: false, wrapped: null });
+    assert.equal(view.pdfViewer.currentPageNumber, 3);
+    assert.equal(adapter.getCurrentResultIndex(), -1);
+  } finally {
+    adapter.dispose();
+  }
+});
+
 test("a selected occurrence beyond the highlight budget remains highlighted", async () => {
   const { adapter } = makeView(["hit ".repeat(10000)]);
   try {

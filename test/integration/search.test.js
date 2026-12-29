@@ -17,7 +17,10 @@ describe("PDF search adapter with the shared find panel", () => {
     main = pack.mainModule;
     window.attachToDOM(lumine.workspace.getElement());
     const file = path.join(directory, "search.pdf");
-    fs.writeFileSync(file, createPdf({ pages: 4 }));
+    // The last match is below the first viewport even with the default scroll zone.
+    const pageSizes = new Array(4);
+    pageSizes[3] = [612, 1440];
+    fs.writeFileSync(file, createPdf({ pageSizes }));
     viewer = main.createViewer(file);
     viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
     await lumine.workspace.open(viewer);
@@ -50,6 +53,27 @@ describe("PDF search adapter with the shared find panel", () => {
     const event = lumine.keymaps.constructor.buildKeydownEvent(key, { target });
     lumine.keymaps.handleKeyboardEvent(event);
     return event;
+  }
+
+  function preview() {
+    return viewer.element.querySelector(".pdf-view-navigation-preview");
+  }
+
+  async function holdTextLayer(mock, pageNumber) {
+    const firstPage = viewer.pdfViewer.getPageView(0);
+    await conditionPromise(() => firstPage.textLayer?.div.isConnected, "first PDF text layer");
+    const builder = Object.getPrototypeOf(firstPage.textLayer);
+    const render = builder.render;
+    const gate = Promise.withResolvers();
+    let started = false;
+    mock.method(builder, "render", async function (options) {
+      if (this.pdfPage.pageNumber === pageNumber) {
+        started = true;
+        await gate.promise;
+      }
+      return render.call(this, options);
+    });
+    return { started: () => started, release: gate.resolve };
   }
 
   it("uses the real panel options, count, navigation and PDF.js text highlights", async () => {
@@ -85,6 +109,97 @@ describe("PDF search adapter with the shared find panel", () => {
     assert.equal(viewer.element.querySelector("input[type=search]"), null);
   });
 
+  it("keeps the previous sheet visible until F3 can reveal the match at its final position", async ({
+    mock,
+  }) => {
+    const panel = searchMain.getFindView();
+    searchMain.findPanel.show();
+    const { viewport, pdfViewer } = viewer;
+    const last = pdfViewer.getPageView(3);
+    const held = await holdTextLayer(mock, 4);
+    const checkReveal = () => {
+      if (preview() || viewport.scrollTop === 0) return false;
+      const selected = last.div.querySelector(".textLayer .highlight.selected");
+      assert.ok(selected);
+      const hit = selected.getBoundingClientRect();
+      const middle = viewport.getBoundingClientRect().top + viewport.clientHeight / 2;
+      assert.ok(Math.abs(hit.top + hit.height / 2 - middle) <= 1);
+      return true;
+    };
+    try {
+      await panel.search("page [14]", { useRegex: true, caseSensitive: true, wholeWord: false });
+      await panel.findNext();
+      assert.equal(viewport.scrollTop, 0);
+      assert.equal(keydown(panel.findEditor.getElement(), "f3").defaultPrevented, true);
+      await window.waitForFrames(
+        () => {
+          if (viewport.scrollTop !== 0) assert.ok(preview()?.querySelector("canvas")?.width);
+          return held.started();
+        },
+        { description: "last page awaiting its text layer" },
+      );
+      await new Promise(requestAnimationFrame);
+      assert.ok(last.canvas.isConnected);
+      assert.ok(preview()?.querySelector("canvas")?.checkVisibility({ checkOpacity: true }));
+      assert.equal(getComputedStyle(viewport).opacity, "0");
+      assert.equal(viewer.pageClip.inert, true);
+      held.release();
+      await window.waitForFrames(checkReveal, { description: "first reveal at the result" });
+      assert.equal(getComputedStyle(viewport).opacity, "1");
+      assert.equal(viewer.pageClip.inert, false);
+      const top = viewport.scrollTop;
+
+      assert.equal(keydown(viewport, "shift-f3").defaultPrevented, true);
+      await window.waitForFrames(() => viewport.scrollTop === 0 && !preview());
+      assert.equal(keydown(viewport, "f3").defaultPrevented, true);
+      await window.waitForFrames(checkReveal, { description: "cached reveal at the result" });
+      assert.equal(viewport.scrollTop, top);
+    } finally {
+      held.release();
+    }
+  });
+
+  it("keeps a visible result in its scroll zone on a tall page", async () => {
+    const adapter = viewer.getSearchAdapter();
+    const { viewport, pdfViewer } = viewer;
+    await viewer.goToPage(4);
+    await window.waitForFrames(() => pdfViewer.getPageView(3).textLayer?.div.isConnected);
+    await adapter.search({ findPattern: "integration page 4" });
+    viewport.scrollTop = pdfViewer.getPageView(3).div.offsetTop + 750;
+    const top = viewport.scrollTop;
+    await adapter.selectNext();
+    assert.ok(pdfViewer.getPageView(3).div.querySelector(".highlight.selected"));
+    assert.equal(viewport.scrollTop, top);
+    assert.equal(preview(), null);
+  });
+
+  it("lets a second F3 reveal its match while the previous text layer is pending", async ({
+    mock,
+  }) => {
+    const panel = searchMain.getFindView();
+    const { viewport, pdfViewer } = viewer;
+    const held = await holdTextLayer(mock, 3);
+    try {
+      await panel.search("page [34]", { useRegex: true, caseSensitive: true, wholeWord: false });
+      viewer.focus();
+      assert.equal(keydown(viewport, "f3").defaultPrevented, true);
+      await window.waitForFrames(held.started);
+      assert.ok(preview());
+      assert.equal(keydown(viewport, "f3").defaultPrevented, true);
+      await window.waitForFrames(
+        () => pdfViewer.getPageView(3).div.querySelector(".highlight.selected") && !preview(),
+        { description: "newer match visible before the earlier text layer completes" },
+      );
+      const top = viewport.scrollTop;
+      held.release();
+      await window.waitForFrames(() => pdfViewer.getPageView(2).div.querySelector(".highlight"));
+      assert.equal(viewport.scrollTop, top);
+      assert.equal(viewer.getSearchAdapter().getCurrentResultIndex(), 1);
+    } finally {
+      held.release();
+    }
+  });
+
   for (const [description, move] of [
     ["a later page jump", () => viewer.goToPage(4)],
     [
@@ -95,24 +210,15 @@ describe("PDF search adapter with the shared find panel", () => {
       },
     ],
     ["manual scrolling on the selected page", () => (viewer.viewport.scrollTop += 200)],
+    [
+      "a wheel gesture before its scroll event",
+      () => viewer.handleWheel(new WheelEvent("wheel", { deltaY: 40 })),
+    ],
     ["no intervening movement", null],
   ]) {
     it(`renders a late search highlight after ${description}`, async ({ mock }) => {
       viewer.setScale(1);
-      const firstPage = viewer.pdfViewer.getPageView(0);
-      await conditionPromise(() => firstPage.textLayer, "PDF.js started the first text layer");
-      const builder = Object.getPrototypeOf(firstPage.textLayer);
-      const render = builder.render;
-      const rendering = Promise.withResolvers();
-      const release = Promise.withResolvers();
-      mock.method(builder, "render", async function (options) {
-        if (this.pdfPage.pageNumber === 3) {
-          rendering.resolve();
-          await release.promise;
-        }
-        return render.call(this, options);
-      });
-
+      const held = await holdTextLayer(mock, 3);
       const adapter = viewer.getSearchAdapter();
       try {
         await adapter.search({ findPattern: "integration page 3" });
@@ -120,11 +226,17 @@ describe("PDF search adapter with the shared find panel", () => {
           found: true,
           wrapped: null,
         });
-        await rendering.promise;
+        await window.waitForFrames(held.started);
         assert.equal(viewer.getCurrentPage(), 3);
-        if (move) await move();
+        assert.ok(preview());
+        if (move) {
+          await move();
+          await window.waitForFrames(() => !preview(), {
+            description: "interrupted search reveal",
+          });
+        }
         const top = viewer.viewport.scrollTop;
-        release.resolve();
+        held.release();
         const page = viewer.pdfViewer.getPageView(2).div;
         await conditionPromise(
           () => page.querySelector(".textLayer .highlight.selected"),
@@ -134,7 +246,7 @@ describe("PDF search adapter with the shared find panel", () => {
         if (move) assert.equal(viewer.viewport.scrollTop, top);
         else assert.ok(viewer.viewport.scrollTop < top);
       } finally {
-        release.resolve();
+        held.release();
       }
     });
   }

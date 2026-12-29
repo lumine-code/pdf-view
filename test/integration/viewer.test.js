@@ -428,6 +428,62 @@ describe("Native PDF view", () => {
     }
   });
 
+  for (const [description, jump, delayedPage, destination = 5] of [
+    ["a page jump", () => viewer.goToPage(5), 5],
+    ["a named action", () => viewer.linkService.executeNamedAction("LastPage"), 8, 8],
+    ["a zoom link", () => viewer.applyHash("#page=5&zoom=125"), 5],
+    // At this destination the bottom of page 5 and the top of page 6 share the viewport.
+    ["a destination across two sheets", () => viewer.scrollToPosition(5, 20, 400), 6],
+    ["a buffered destination with a new neighbor", () => viewer.scrollToPosition(2, 20, 400), 3, 2],
+  ]) {
+    it(`keeps the last picture until every visible sheet paints after ${description}`, async ({
+      mock,
+    }) => {
+      await open({ pages: 8 });
+      const { pdfViewer, viewport } = viewer;
+      const queue = pdfViewer.renderingQueue;
+      const held = pdfViewer.getPageView(delayedPage - 1);
+      if (destination === 2)
+        await window.waitForFrames(() => queue.isViewFinished(pdfViewer.getPageView(1)), {
+          description: "prefetched second sheet",
+        });
+      const render = queue.renderView.bind(queue);
+      const gate = mock.method(queue, "renderView", (page) =>
+        page === held ? false : render(page),
+      );
+      const preview = () => viewer.element.querySelector(".pdf-view-navigation-preview");
+      await jump();
+      await window.waitForFrames(() => gate.mock.calls.some((call) => call.arguments[0] === held), {
+        description: `waiting to draw page ${delayedPage}`,
+      });
+      assert.equal(viewer.getCurrentPage(), destination);
+      assert.ok(pdfViewer._getVisiblePages().ids.has(delayedPage));
+      if (delayedPage !== destination)
+        assert.ok(queue.isViewFinished(pdfViewer.getPageView(destination - 1)));
+      assert.ok(preview()?.querySelector("canvas")?.width);
+      assert.equal(preview().nextElementSibling, viewport);
+      assert.equal(getComputedStyle(viewport).opacity, "0");
+      assert.equal(viewer.pageClip.inert, true);
+
+      gate.mock.restore();
+      pdfViewer.update();
+      await window.waitForFrames(() => queue.isViewFinished(held), {
+        description: `page ${delayedPage} rendered`,
+      });
+      assert.equal(preview(), null);
+      assert.equal(getComputedStyle(viewport).opacity, "1");
+      assert.equal(viewer.pageClip.inert, false);
+    });
+  }
+
+  it("gives a newer page jump precedence over a destination awaiting readiness", async () => {
+    await open({ pages: 6 });
+    const pending = viewer.scrollToPosition(3, 20, 400);
+    await viewer.goToPage(5);
+    assert.equal(await pending, false);
+    assert.equal(viewer.getCurrentPage(), 5);
+  });
+
   it("keeps the previous page when forward SyncTeX is cancelled during page geometry", async ({
     mock,
   }) => {
