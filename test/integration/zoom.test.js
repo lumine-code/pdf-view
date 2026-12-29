@@ -658,6 +658,43 @@ describe("PDF adaptive width zoom", () => {
     });
   }
 
+  it("keeps the gap above a narrow page fixed through a scroll fit and reversal", async () => {
+    const viewer = await open(620, 350, {
+      pageSizes: [
+        [960, 792],
+        [360, 900],
+        [960, 792],
+      ],
+    });
+    await viewer.ensurePageGeometry(2);
+    await viewer.setScale("page-width");
+    const { viewport, pdfViewer } = viewer;
+    const first = pdfViewer.getPageView(0).div;
+    const next = pdfViewer.getPageView(1).div;
+    const gap = () => next.getBoundingClientRect().top - first.getBoundingClientRect().bottom;
+    const original = gap();
+    assert.ok(original > 0);
+    const cross = () => {
+      viewport.scrollTop = next.offsetTop - viewport.clientHeight / 2 + 15;
+      viewport.dispatchEvent(new Event("scroll"));
+      assert.ok(viewer.previewScale > 2 * pdfViewer.currentScale);
+      assertClose(gap(), original, 1);
+    };
+    cross();
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+    assert.equal(first.style.translate, "");
+    assertClose(gap(), original, 1);
+    cross();
+    const top = next.getBoundingClientRect().top;
+    await window.waitForFrames(() => viewer.previewScale == null, {
+      description: "commit the narrow sheet fit",
+    });
+    assert.equal(first.style.translate, "");
+    assertClose(gap(), original, 1);
+    assert.ok(Math.abs(next.getBoundingClientRect().top - top) <= 1);
+  });
+
   it("defers fitting a wider sheet across a pause between precise step pixels", async () => {
     const viewer = await mixedSheets();
     setMotion(viewer);
@@ -1284,6 +1321,37 @@ describe("PDF adaptive width zoom", () => {
         for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 0.8);
       }
       await finished;
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("holds the gap around the zoom anchor across page groups and clears row offsets", async () => {
+    const viewer = await open(650, 500, { pages: 300, pageTreeGroupSize: 24 });
+    setMotion(viewer);
+    viewer.setScale(1);
+    await viewer.goToPage(65);
+    const { viewport, pdfViewer } = viewer;
+    const above = pdfViewer.getPageView(63).div;
+    const page = pdfViewer.getPageView(64);
+    await waitForCanvas(page);
+    viewport.scrollTop = page.div.offsetTop - 180;
+    await twoFrames();
+    const gap = () => page.div.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+    const previous = gap();
+    assert.ok(previous > 0);
+    const clock = useAnimationClock(viewer);
+    try {
+      const bounds = viewport.getBoundingClientRect();
+      const origin = [bounds.left + 300, bounds.top + 200];
+      const finished = viewer.zoomBy(2, origin);
+      for (const ms of [35, 80, 145, 150]) {
+        clock.frame(ms);
+        assertClose(gap(), previous, 1);
+      }
+      await finished;
+      assert.equal(above.style.translate, "");
+      assert.equal(page.div.style.translate, "");
     } finally {
       clock.restore();
     }

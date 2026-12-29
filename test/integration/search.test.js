@@ -267,6 +267,42 @@ describe("PDF search adapter with the shared find panel", () => {
     assert.equal(adapter.isPending(), false);
   });
 
+  it("restores the count and visible highlights on the first frame back without rescanning", async ({
+    mock,
+  }) => {
+    const panel = searchMain.getFindView();
+    const { pdfViewer, viewport, searchAdapter } = viewer;
+    fs.writeFileSync(viewer.getPath(), createPdf({ pages: 32 }));
+    await viewer.reload();
+    searchMain.findPanel.show();
+    await panel.search("integration", { useRegex: false, caseSensitive: false, wholeWord: false });
+    await viewer.goToPage(17);
+    const page = pdfViewer.getPageView(16);
+    const highlighted = () => page.div.querySelector(".textLayer .highlight");
+    await window.waitForFrames(highlighted, { description: "highlight on page 17" });
+    const canvas = page.canvas;
+    const top = viewport.scrollTop;
+    const reads = mock.method(Object.getPrototypeOf(page.pdfPage), "getTextContent");
+    const pane = lumine.workspace.paneForItem(viewer);
+    const other = await lumine.workspace.open();
+    for (const shown of [true, false]) {
+      if (!shown) searchMain.findPanel.hide();
+      await new Promise(requestAnimationFrame);
+      assert.equal(searchAdapter.getResultCount(), 0);
+      assert.equal(highlighted(), null);
+      pane.activateItem(viewer);
+      await new Promise(requestAnimationFrame);
+      assert.equal(searchAdapter.isPending(), false);
+      assert.equal(searchAdapter.getResultCount(), 32);
+      assert.equal(searchAdapter.getCurrentResultIndex(), -1);
+      assert.equal(highlighted()?.textContent, "integration");
+      assert.equal(viewport.scrollTop, top);
+      assert.ok(page.canvas === canvas, "Keep the original page image");
+      assert.equal(reads.mock.callCount(), 0);
+      pane.activateItem(other);
+    }
+  });
+
   it("navigates a PDF with the shared search shortcuts while the panel is hidden", async () => {
     const panel = searchMain.getFindView();
     const adapter = viewer.getSearchAdapter();

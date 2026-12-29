@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { ipcRenderer } = require("electron");
 const { assertClose } = require("../helpers/assertions");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -117,6 +118,54 @@ describe("Large PDF page groups", () => {
     }
   }
 
+  it("keeps wheel hover on the paper under the pointer without restyling the column", async (t) => {
+    const root = lumine.workspace.getElement();
+    const previous = root.style.cssText;
+    root.style.cssText = "position:fixed;left:8px;top:8px;width:760px;height:520px";
+    t.after(() => {
+      root.style.cssText = previous;
+    });
+    await open();
+    const { viewport } = viewer;
+    const first = page(1).div;
+    const second = page(2).div;
+    const bounds = viewport.getBoundingClientRect();
+    const x = Math.round(bounds.left + 180);
+    const y = Math.round(bounds.top + 110);
+    const send = (input) => ipcRenderer.invoke("lumine:window", "sendInputEvent", input);
+    viewport.scrollTop = second.offsetTop - 200;
+    await rendered(2);
+    const mutations = [];
+    const observer = new MutationObserver((records) => mutations.push(...records));
+    try {
+      await send({ type: "mouseMove", x, y });
+      await window.waitForFrames(() => first.matches(":hover"), {
+        description: "pointer over the first sheet",
+      });
+      observer.observe(viewport, {
+        subtree: true,
+        attributeFilter: ["data-scroll-hover-muted", "data-scroll-hover"],
+      });
+      for (const [deltaY, target] of [
+        [-240, second],
+        [240, first],
+      ]) {
+        let finished = false;
+        viewport.addEventListener("scrollend", () => (finished = true), { once: true });
+        await send({ type: "mouseWheel", x, y, deltaX: 0, deltaY, canScroll: true });
+        await window.waitForFrames(() => finished && target.matches(":hover"), {
+          frames: 120,
+          description: `wheel over sheet ${target.dataset.pageNumber}`,
+        });
+        assert.ok(target.contains(document.elementFromPoint(x, y)), "Paper owns the hit target");
+      }
+      assert.equal(mutations.length, 0);
+    } finally {
+      observer.disconnect();
+      await send({ type: "mouseMove", x: 2, y: 2 });
+    }
+  });
+
   it("limits loading labels to nearby sheets while preserving distant paper edges", async () => {
     await open();
     const sheet = page(200).div;
@@ -133,6 +182,27 @@ describe("Large PDF page groups", () => {
     viewer.frames.update();
     assert.equal(label(), "none");
     assert.equal(getComputedStyle(sheet).boxShadow, fallback);
+  });
+
+  it("locates nearby rows without probing distant sheets and falls back on a jump", async ({
+    mock,
+  }) => {
+    await open();
+    await jump(193);
+    const { pdfViewer, pageLayout } = viewer;
+    const previous = page(192).div;
+    const current = page(193).div;
+    const last = page(count).div;
+    const lookup = mock.method(pdfViewer, "getPageView");
+    const at = (top) => pageLayout.visibleRows(top, Infinity).next().value;
+    assert.ok(at(current.offsetTop + 1) === current, "current sheet");
+    assert.ok(at(current.offsetTop - 1) === current, "gap before the current sheet");
+    assert.ok(at(current.offsetTop - 15) === previous, "previous group");
+    assert.ok(lookup.mock.calls.every(({ arguments: [index] }) => index === 191 || index === 192));
+    lookup.mock.resetCalls();
+    assert.ok(at(last.offsetTop) === last, "jump before the queue updates its current page");
+    assert.ok(lookup.mock.callCount() <= Math.ceil(Math.log2(count)) + 3);
+    assert.equal(at(last.offsetTop + last.offsetHeight), undefined);
   });
 
   it("scales empty sheets across block boundaries without resetting each page", async ({

@@ -264,6 +264,55 @@ test("cached outlines rebuild observer-local paths and current state without cha
   }
 });
 
+test("nested bookmarks keep document order, paths and destinations on a synchronous return", async (t) => {
+  const { item } = fixture([
+    {
+      title: "Chapter",
+      items: [
+        {
+          title: "Section",
+          dest: [1, { name: "Fit" }],
+          items: [{ title: "Example", dest: [2, { name: "Fit" }] }],
+        },
+        { title: "Sibling", dest: [3, { name: "Fit" }] },
+      ],
+    },
+    { title: "Appendix", dest: [4, { name: "Fit" }] },
+  ]);
+  const adapter = new NavigationAdapter(() => true);
+  const snapshots = [];
+  const observe = () => {
+    const sub = adapter.observeHeaders(item, (headers, { loading }) => {
+      if (loading) return;
+      const [chapter, appendix] = headers;
+      const [section, sibling] = chapter.children;
+      snapshots.push([chapter, section, section.children[0], sibling, appendix]);
+    });
+    t.after(() => sub.dispose());
+  };
+  observe();
+  await until(() => snapshots.length === 1);
+  observe();
+  assert.equal(snapshots.length, 2);
+  for (const entries of snapshots) {
+    assert.deepEqual(
+      entries.map((entry) => entry.outlineIndex),
+      [0, 1, 2, 3, 4],
+    );
+    assert.deepEqual(
+      entries.map((entry) => entry.badge),
+      [null, 2, 3, 4, 5],
+    );
+    assert.deepEqual(
+      entries.map((entry) => entry.outlinePath),
+      [[0], [0, 0], [0, 0, 0], [0, 1], [1]],
+    );
+    assert.equal(entries[2].id, "pdf-view:outline:0.0.0");
+    assert.equal(entries[2].level, 3);
+    assert.ok(entries[2].parent === entries[1], "The example belongs to this observer's section");
+  }
+});
+
 test("successful empty outlines are restored synchronously", async () => {
   const { item } = fixture([]);
   const adapter = new NavigationAdapter(() => true);

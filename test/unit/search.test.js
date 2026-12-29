@@ -505,6 +505,74 @@ test("a background reload does not restart a deactivated search, but refresh can
   assert.deepEqual(reads, [1, 1]);
 });
 
+test("returning reuses a completed search without retaining the selected occurrence", async (t) => {
+  const { adapter, reads, reveal } = makeView(["hit ".repeat(250), ...Array(12).fill("hit")]);
+  t.after(() => adapter.dispose());
+  reveal(1);
+  const query = { findPattern: "hit" };
+  await adapter.search(query);
+  await adapter.selectPrevious();
+  assert.equal(adapter.pageMatches[0].length, 201);
+  const previous = reads.length;
+  const matches = adapter.matchedPages;
+  adapter.deactivate();
+  assert.equal(adapter.getResultCount(), 0);
+  assert.equal(adapter.highlightMatches, false);
+  const updates = [];
+  adapter.onDidUpdate(() => updates.push([adapter.isPending(), adapter.getResultCount()]));
+  await adapter.search(query);
+  assert.deepEqual(updates, [[false, 262]]);
+  assert.ok(matches === adapter.matchedPages, "Reuse the overview positions");
+  assert.equal(adapter.pageMatches[0].length, 200);
+  assert.equal(adapter.pageMatchesLength[0].length, 200);
+  assert.equal(adapter.getCurrentResultIndex(), -1);
+  await adapter.selectNext();
+  assert.equal(adapter.getCurrentResultIndex(), 0);
+  assert.equal(reads.length, previous);
+});
+
+test("a changed compiler, query or document invalidates inactive PDF results", async (t) => {
+  const { adapter, document, reads } = makeView(Array(9).fill("one two two"));
+  t.after(() => adapter.dispose());
+  const query = { findPattern: "value", getFindPatternRegex: () => /one/g };
+  await adapter.search(query);
+  assert.equal(adapter.total, 9);
+  adapter.deactivate();
+  await adapter.search({ ...query, getFindPatternRegex: () => /two/g });
+  assert.equal(adapter.total, 18);
+  adapter.deactivate();
+  await adapter.search({ findPattern: "value" });
+  assert.equal(adapter.total, 0);
+  adapter.deactivate();
+  await adapter.refresh();
+  assert.equal(reads.length, 27);
+  await adapter.search({ findPattern: "one" });
+  assert.equal(adapter.total, 9);
+  adapter.deactivate();
+  adapter.setDocument({ ...document });
+  await adapter.refresh();
+  assert.equal(reads.length, 45);
+});
+
+test("failed and interrupted scans are never reported as complete on return", async (t) => {
+  let fail = true;
+  const { adapter } = makeView(Array(12).fill("hit"), {
+    beforePage(page) {
+      if (page === 2 && fail) throw new Error("text unavailable");
+    },
+  });
+  t.after(() => adapter.dispose());
+  await assert.rejects(adapter.search({ findPattern: "hit" }), /text unavailable/);
+  adapter.deactivate();
+  fail = false;
+  const pending = adapter.refresh();
+  assert.equal(adapter.isPending(), true);
+  adapter.deactivate();
+  await pending;
+  await adapter.refresh();
+  assert.equal(adapter.total, 12);
+});
+
 test("destroying a replaced PDF worker does not report a stale extraction error", async () => {
   let rejectOld;
   const blocked = new Promise((_resolve, reject) => {

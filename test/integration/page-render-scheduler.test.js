@@ -96,6 +96,54 @@ describe("PDF text layers during rapid scrolling", () => {
     }
   });
 
+  it("ignores a late page after reversing direction and draws it on return", async () => {
+    const { pdfViewer, pdfDocument, viewport } = viewer;
+    const queue = pdfViewer.renderingQueue;
+    const distant = pdfViewer.getPageView(15);
+    // Hold the worker result without replacing PDF.js's priority selection
+    // or the viewer's tracked getPage promise.
+    const sheet = await pdfDocument.getPage(distant.id);
+    assert.ok(!distant.pdfPage, "The distant page is still a placeholder");
+    const gate = Promise.withResolvers();
+    const transport = pdfDocument._transport;
+    const getPage = transport.getPage.bind(transport);
+    const requests = mock.method(transport, "getPage", (number) =>
+      number === distant.id ? gate.promise : getPage(number),
+    );
+    const draw = mock.method(distant, "draw");
+    const move = (target) => {
+      viewport.scrollTop = target.div.offsetTop;
+      viewport.dispatchEvent(new Event("scroll"));
+      pdfViewer.update();
+    };
+    try {
+      move(distant);
+      pdfViewer.update();
+      pdfViewer.update();
+      assert.equal(
+        requests.mock.calls.filter((call) => call.arguments[0] === distant.id).length,
+        1,
+      );
+      move(page);
+      await conditionPromise(() => queue.isViewFinished(page), "page after reversing", 10000);
+      const canvas = page.canvas;
+      gate.resolve(sheet);
+      // The queued getPage continuations run before the next animation frame.
+      await new Promise(requestAnimationFrame);
+      assert.equal(draw.mock.callCount(), 0);
+      assert.equal(queue.isHighestPriority(distant), false);
+      assert.ok(page.canvas === canvas && canvas.isConnected, "Keep the visible page painted");
+      assert.equal(pdfViewer.currentPageNumber, page.id);
+
+      move(distant);
+      await conditionPromise(() => queue.isViewFinished(distant), "revisited page", 10000);
+      assert.equal(draw.mock.callCount(), 1);
+      assert.ok(distant.canvas.isConnected);
+    } finally {
+      gate.resolve(sheet);
+    }
+  });
+
   it("resumes selectable text, highlights and inferred links on the original canvas", async () => {
     await pauseAtLink();
     const canvas = page.canvas;

@@ -3,8 +3,8 @@ const n = require("eslint-plugin-n");
 const globals = require("globals");
 const prettier = require("eslint-config-prettier");
 
-// `lumine` is provided by the Lumine runtime, not resolvable from this manifest.
-const runtimeModules = ["lumine"];
+// These modules are provided by the editor runtime.
+const runtimeModules = ["lumine", "electron"];
 
 module.exports = [
   {
