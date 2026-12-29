@@ -20,6 +20,30 @@ describe("PDF disk range cancellation", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
+  it("loads fonts and annotation images from the active PDF package", async () => {
+    const { assetURL } = require("../../lib/pdfjs");
+    const font = await fetch(assetURL("standard_fonts/FoxitSerif.pfb"));
+    assert.equal(font.status, 200);
+    assert.ok((await font.arrayBuffer()).byteLength > 0);
+    const icon = new Image();
+    icon.src = assetURL("web/images/annotation-check.svg");
+    await icon.decode();
+    assert.ok(icon.naturalWidth > 0);
+  });
+
+  it("releases the worker bootstrap on deactivation and recreates it on demand", async (t) => {
+    const revoke = t.mock.method(URL, "revokeObjectURL");
+    const { GlobalWorkerOptions } = require("../../lib/pdfjs").getLibrary();
+    const first = GlobalWorkerOptions.workerSrc;
+    assert.ok(first.startsWith("blob:"));
+    await lumine.packages.deactivatePackage("pdf-view");
+    assert.equal(revoke.mock.calls.filter(({ arguments: [url] }) => url === first).length, 1);
+    await lumine.packages.activatePackage("pdf-view");
+    const next = require("../../lib/pdfjs").getLibrary().GlobalWorkerOptions.workerSrc;
+    assert.ok(next.startsWith("blob:"));
+    assert.notEqual(next, first);
+  });
+
   it("terminates the worker while a page is waiting for an unfinished disk range", async () => {
     const file = path.join(directory, "document.pdf");
     fs.writeFileSync(file, createPdf({ pages: 4, pagePadding: 1024 * 1024, pageTreeGroupSize: 1 }));
