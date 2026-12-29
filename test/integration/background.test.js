@@ -75,8 +75,22 @@ describe("PDF background and paper edges", () => {
     assert.equal(sheet.style.anchorName, "");
     assert.equal(sheet.querySelector("canvas"), null);
     assert.equal(placeholder().content, '"Loading page 10…"');
-    assert.match(getComputedStyle(sheet).boxShadow, /inset/);
+    assert.doesNotMatch(getComputedStyle(sheet).boxShadow, /inset/);
     assert.equal(placeholder().pointerEvents, "none");
+
+    viewer.frames.update();
+    const frame = viewer.frames.frames.get(sheet);
+    const expectFittedEdges = () => {
+      const bounds = viewport.getBoundingClientRect();
+      for (const element of [sheet, frame]) {
+        const rect = element.getBoundingClientRect();
+        assert.equal(rect.left, bounds.left);
+        assert.equal(rect.right, bounds.right);
+      }
+      assert.equal(getComputedStyle(sheet).boxShadow, "none");
+      assert.equal(getComputedStyle(frame).clipPath, "inset(1px)");
+    };
+    expectFittedEdges();
 
     // PDF.js marks the sheet loaded when drawing starts, before the first paint.
     let started;
@@ -97,7 +111,7 @@ describe("PDF background and paper edges", () => {
     });
     assert.ok(sheet.querySelector(".canvasWrapper > canvas"));
     assert.equal(placeholder().content, "none");
-    assert.equal(getComputedStyle(sheet).boxShadow, "none");
+    expectFittedEdges();
     assert.equal(viewport.scrollHeight, scrollHeight);
     assert.equal(viewport.scrollWidth, viewport.clientWidth);
   });

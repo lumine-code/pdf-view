@@ -122,13 +122,17 @@ describe("Large PDF page groups", () => {
     const sheet = page(200).div;
     const label = () => getComputedStyle(sheet, "::after").content;
     assert.equal(label(), "none");
-    assert.match(getComputedStyle(sheet).boxShadow, /inset/);
+    const fallback = getComputedStyle(sheet).boxShadow;
+    assert.notEqual(fallback, "none");
+    assert.doesNotMatch(fallback, /inset/);
     viewer.viewport.scrollTop = sheet.offsetTop;
     viewer.frames.update();
     assert.equal(label(), '"Loading page 200…"');
+    assert.equal(getComputedStyle(sheet).boxShadow, "none");
     viewer.viewport.scrollTop = 0;
     viewer.frames.update();
     assert.equal(label(), "none");
+    assert.equal(getComputedStyle(sheet).boxShadow, fallback);
   });
 
   it("scales empty sheets across block boundaries without resetting each page", async ({
