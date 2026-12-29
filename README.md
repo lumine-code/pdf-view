@@ -62,6 +62,8 @@ Commands available in `.pdf-view`:
 
 ## Usage
 
+Markdown links such as `[Section](guide.pdf#page=9)` open the specified page. You can also use `#page=9&zoom=125` to set the zoom or `#nameddest=Introduction` to follow a named destination. Following the same link again returns to its destination even after you scroll away.
+
 PDF panes and split copies work within the current native window. Moving a PDF pane between native windows is not supported.
 
 Press F12 in a PDF to compile its associated source, or Alt+F12 to toggle compile-on-save. The Compile on Save menu state follows that source's provider. PDF View asks registered build providers to identify the source when a document opens, reloads or changes, when providers change, and again before either action. LaTeX Tools and Typst Tools resolve their own documents and invoke the shared Tasks service; PDF View does not call it directly. Source hints survive splitting and restoring a PDF pane, and providers verify them when resolving the document. Both actions require a unique owning provider and leave focus and Tasks panel visibility unchanged.

@@ -288,16 +288,18 @@ describe("Native PDF pending pane item reuse", () => {
       await viewer.setScale("page-fit");
       const address = pathToFileURL(fixture("second.pdf", { pages: 4 }));
       address.hash = "page=2&zoom=150";
+      const apply = mock.method(viewer, "applyHash");
 
       assert.equal(await open(address.href), viewer);
 
+      assert.deepEqual(globalThis.callArgs(apply), [["#page=2&zoom=150"]]);
       assert.equal(viewer.getCurrentPage(), 2);
       assert.equal(viewer.getViewState().scaleValue, "1.5");
     },
   );
 
   it(
-    "recognizes the same normalized file URL and explicit fragment without reparsing it",
+    "returns to the explicit fragment when reopening a file URL without reparsing the PDF",
     { timeout: 30000 },
     async () => {
       const file = fixture("document with spaces.pdf", { pages: 4 });
@@ -309,6 +311,10 @@ describe("Native PDF pending pane item reuse", () => {
       const observation = viewer.fileObservation;
       const parse = mock.method(PdfDocument.prototype, "open");
       const reuse = mock.method(viewer, "reusePendingDocument");
+      await viewer.goToPage(4);
+      assert.equal(viewer.getCurrentPage(), 4);
+      await lumine.workspace.open(viewer);
+      assert.equal(viewer.getCurrentPage(), 4);
 
       assert.equal(await open(address.href, options), viewer);
 
@@ -318,6 +324,18 @@ describe("Native PDF pending pane item reuse", () => {
       assert.equal(viewer.fileObservation, observation);
       assert.equal(parse.mock.callCount(), 0);
       assert.equal(reuse.mock.callCount(), 0);
+    },
+  );
+
+  it(
+    "opens a bookmark with a literal percent in new and replacement documents",
+    { timeout: 30000 },
+    async () => {
+      const options = { pages: 4, outline: [{ title: "Half", dest: "50%", page: 1 }] };
+      for (const name of ["first.pdf", "second.pdf"]) {
+        const viewer = await open(fixture(name, options), { uriFragment: "#50%" });
+        assert.equal(viewer.getCurrentPage(), 2);
+      }
     },
   );
 
