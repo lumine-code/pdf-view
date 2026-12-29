@@ -328,6 +328,31 @@ describe("Native PDF pending pane item reuse", () => {
   );
 
   it(
+    "opens another page from a different tab while the pending PDF is hidden",
+    { timeout: 15000 },
+    async () => {
+      const file = fixture("linked.pdf", { pages: 4 });
+      const source = await lumine.workspace.open();
+      const pane = lumine.workspace.paneForItem(source);
+      const first = await open(file, { pane, uriFragment: "#page=2" });
+      assert.equal(pane.getPendingItem(), first);
+      pane.activateItem(source);
+      assert.equal(first.hasLayout(), false);
+
+      const next = await open(file, { pane, uriFragment: "#page=3" });
+      assert.equal(next.getCurrentPage(), 3);
+      assert.equal(pane.getPendingItem(), next);
+      assert.equal(pane.getActiveItem(), next);
+      assert.deepEqual(pane.getItems(), [source, next]);
+
+      pane.clearPendingItem();
+      pane.activateItem(source);
+      assert.equal(await open(file, { pane, uriFragment: "#page=3" }), next);
+      assert.equal(pane.getPendingItem(), null);
+    },
+  );
+
+  it(
     "opens a bookmark with a literal percent in new and replacement documents",
     { timeout: 30000 },
     async () => {
