@@ -187,17 +187,29 @@ test("a new query cancels obsolete scanning without restarting in-flight text ex
   const { adapter, reads } = makeView(["old new new", "new", "old"], {
     beforePage: (number) => (number === 1 ? blocked : null),
   });
+  const updates = [];
+  adapter.onDidUpdate(() => updates.push([adapter.isPending(), adapter.getResultCount()]));
   try {
     const first = adapter.search({ findPattern: "old" });
     assert.equal(adapter.isPending(), true);
     const second = adapter.search({ findPattern: "new" });
     await first;
     assert.equal(adapter.isPending(), true);
+    assert.deepEqual(updates, [
+      [true, 0],
+      [true, 0],
+    ]);
     resume();
     await second;
     assert.equal(adapter.getResultCount(), 3);
     assert.equal(reads.filter((number) => number === 1).length, 1);
     assert.equal(adapter.isPending(), false);
+    assert.deepEqual(
+      updates.filter(([pending]) => !pending),
+      [[false, 3]],
+    );
+    await adapter.search({ findPattern: "" });
+    assert.deepEqual(updates.at(-1), [false, 0]);
   } finally {
     adapter.dispose();
   }
