@@ -346,6 +346,43 @@ describe("PDF scrolling", () => {
     assert.equal(zoom.mock.callCount(), 1);
   });
 
+  it("keeps Auto Width and pending renders on horizontal Ctrl or Meta wheel input", async ({
+    mock,
+  }) => {
+    await viewer.setAutoWidth();
+    const reset = mock.method(viewer.renderScheduler, "reset");
+    for (const modifier of ["ctrlKey", "metaKey"]) {
+      const event = new WheelEvent("wheel", { [modifier]: true, deltaX: 120, cancelable: true });
+      viewer.viewport.dispatchEvent(event);
+      assert.equal(viewer.zoomMode, "auto-width");
+      assert.equal(reset.mock.callCount(), 0);
+      assert.equal(event.defaultPrevented, false);
+    }
+  });
+
+  it("ignores wheel input already handled by a child while scrolling", async ({ mock }) => {
+    await viewer.setAutoWidth();
+    const clock = useScrollClock();
+    const pending = viewer.executeCommand("scroll-down");
+    const reset = mock.method(viewer.renderScheduler, "reset");
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, {}]) {
+      const event = new WheelEvent("wheel", {
+        ...modifiers,
+        deltaY: 120,
+        cancelable: true,
+        bubbles: true,
+      });
+      viewer.pagesElement.addEventListener("wheel", (e) => e.preventDefault(), { once: true });
+      viewer.pagesElement.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(viewer.zoomMode, "auto-width");
+      assert.equal(viewer.scrollAnimation.active, true);
+      assert.equal(reset.mock.callCount(), 0);
+    }
+    clock.frame(120);
+    await pending;
+  });
+
   it("smoothly accumulates Alt wheel bursts on both axes without changing zoom or focus", async () => {
     lumine.config.set("core.altWheelScrollMultiplier", 8);
     viewer.viewport.scrollLeft = 120;
