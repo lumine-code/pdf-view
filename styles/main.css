@@ -42,8 +42,14 @@
   width: auto !important;
 }
 
-.pdf-view.is-loading .pdf-view-container {
+.pdf-view[data-pdf-view-loading] .pdf-view-container {
   background-color: var(--pane-item-background-color);
+}
+
+/* A linked destination may need another worker round trip after pagesinit.
+   Keep the cover out of the picture until the correct sheet is positioned. */
+.pdf-view[data-pdf-view-loading] .pdf-view-page-clip {
+  opacity: 0;
 }
 
 .pdf-view .pdfViewer {
@@ -81,7 +87,15 @@
 
 .pdf-view .pdfViewer .page {
   --page-bg-color: white;
-  transition: filter 200ms ease-in-out;
+}
+
+/* Keep the outgoing picture and live paper in sync without starting
+   transitions on thousands of empty, distant sheets. */
+@media (prefers-reduced-motion: no-preference) {
+  .pdf-view .pdfViewer .page:is(.pdf-view-framed-page, [data-loaded]),
+  .pdf-view .pdf-view-navigation-preview canvas {
+    transition: filter 200ms ease-in-out;
+  }
 }
 
 /* A scroll can outrun both the anchored frames and PDF.js's render queue.
@@ -96,7 +110,9 @@
     box-shadow: 0 0 0 1px var(--base-border-color);
   }
 
-  &::after {
+  /* Do not create a pseudo-element style for every distant sheet. */
+  &:not(.pdf-view-page-group > .page)::after,
+  &.pdf-view-framed-page::after {
     content: "Loading page " attr(data-page-number) "…";
     position: absolute;
     inset: 0;
@@ -123,11 +139,6 @@
   margin-bottom: var(--pdf-view-page-gap);
 }
 
-/* Avoid laying out thousands of offscreen labels on each scale change. */
-.pdf-view .pdfViewer .pdf-view-page-group > .page:not(.pdf-view-framed-page)::after {
-  content: none;
-}
-
 .pdf-view .pdf-view-page-group > .page:not(.pdf-view-individual-page) {
   grid-column: 2;
   width: round(down, 100%, var(--scale-round-x, 1px)) !important;
@@ -147,12 +158,6 @@
   outline: 1px solid var(--base-border-color);
   clip-path: inset(var(--pdf-view-frame-clip, -1px));
   pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pdf-view .pdfViewer .page {
-    transition: none;
-  }
 }
 
 .marker.marker-pdf-search {
@@ -330,7 +335,7 @@
   pointer-events: none;
 }
 
-.pdf-view.is-loading .pdf-view-status {
+.pdf-view[data-pdf-view-loading] .pdf-view-status {
   background-color: transparent;
 }
 

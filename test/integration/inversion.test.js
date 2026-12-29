@@ -89,6 +89,38 @@ describe("PDF color inversion through a display provider", () => {
     }
   });
 
+  it("transitions the navigation picture and its replacement together", async ({ mock }) => {
+    const { pdfViewer } = viewer;
+    const destination = pdfViewer.getPageView(2);
+    const queue = pdfViewer.renderingQueue;
+    const hold = mock.method(queue, "renderView", () => false);
+    await viewer.goToPage(3);
+    const canvas = viewer.navigationPreview.layer.querySelector("canvas");
+    const targets = [canvas, destination.div];
+    for (const target of targets) assert.equal(getComputedStyle(target).filter, "invert(1)");
+    lumine.config.set("invert-colors.pdfViewState", false);
+    for (const target of targets) {
+      const transition = target
+        .getAnimations()
+        .find((animation) => animation.transitionProperty === "filter");
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        assert.equal(transition, undefined);
+      } else {
+        assert.ok(transition, "Both surfaces animate the inversion change");
+        transition.pause();
+        transition.currentTime = 100;
+      }
+    }
+    assert.equal(getComputedStyle(canvas).filter, getComputedStyle(destination.div).filter);
+    hold.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(() => queue.isViewFinished(destination), {
+      description: "replacement canvas",
+    });
+    assert.equal(canvas.isConnected, false);
+    assert.equal(getComputedStyle(viewer.toolbar.group).filter, "none");
+  });
+
   it("keeps frames aligned with attached pages without extending the scroll area", async () => {
     const { ScrollMode } = require("../../lib/pdfjs").getRuntime();
     assert.equal(viewer.pageFrames.childElementCount, 3);

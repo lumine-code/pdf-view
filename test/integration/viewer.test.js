@@ -476,6 +476,159 @@ describe("Native PDF view", () => {
     });
   }
 
+  for (const first of [5, 7]) {
+    it(`keeps one picture through consecutive jumps when page ${first} arrives first`, async ({
+      mock,
+    }) => {
+      await open({ pages: 8 });
+      viewer.setScale(1);
+      const { pdfViewer, pdfDocument, viewport } = viewer;
+      const sheets = await Promise.all([pdfDocument.getPage(5), pdfDocument.getPage(7)]);
+      const gates = new Map([
+        [5, Promise.withResolvers()],
+        [7, Promise.withResolvers()],
+      ]);
+      const transport = pdfDocument._transport;
+      const getPage = transport.getPage.bind(transport);
+      mock.method(transport, "getPage", (number) => gates.get(number)?.promise ?? getPage(number));
+      const release = (number) => gates.get(number).resolve(sheets[number === 5 ? 0 : 1]);
+      const painted = (number) =>
+        pdfViewer.renderingQueue.isViewFinished(pdfViewer.getPageView(number - 1));
+      try {
+        const old = viewer.goToPage(5);
+        const picture = viewer.navigationPreview.layer?.querySelector("canvas");
+        assert.ok(picture?.width);
+        const latest = viewer.applyHash("#page=7");
+        if (first === 5) {
+          release(5);
+          await old;
+          await window.waitForFrames(() => painted(5), { description: "intermediate page ready" });
+          assert.ok(picture.checkVisibility({ checkOpacity: true }), "Keep the original picture");
+          assert.equal(getComputedStyle(viewport).opacity, "0");
+        }
+        release(7);
+        await latest;
+        await window.waitForFrames(() => painted(7), { description: "final page ready" });
+        release(5);
+        await old;
+        assert.equal(viewer.getCurrentPage(), 7);
+        assert.equal(picture.isConnected, false);
+        assert.equal(getComputedStyle(viewport).opacity, "1");
+      } finally {
+        release(5);
+        release(7);
+      }
+    });
+  }
+
+  for (const action of ["invalid", "aborted", "interrupted"]) {
+    it(`releases a held picture when the next destination is ${action}`, async () => {
+      await open({ pages: 8 });
+      const { pdfViewer, viewport } = viewer;
+      const pending = Promise.withResolvers();
+      const controller = new AbortController();
+      const old = viewer.goToPage(5);
+      const latest = viewer.navigateToDestination(pending.promise, { signal: controller.signal });
+      await old;
+      await window.waitForFrames(
+        () => pdfViewer.renderingQueue.isViewFinished(pdfViewer.getPageView(4)),
+        {
+          description: "intermediate page behind a pending destination",
+        },
+      );
+      assert.ok(viewer.navigationPreview.layer);
+      if (action === "aborted") {
+        controller.abort();
+        assert.equal(viewer.navigationPreview.layer, null);
+      }
+      if (action === "interrupted") {
+        viewer.handleWheel(new WheelEvent("wheel", { deltaY: 40 }));
+        assert.equal(viewer.navigationPreview.layer, null);
+      }
+      pending.resolve(action === "invalid" ? null : [6, { name: "Fit" }]);
+      assert.equal(await latest, false);
+      assert.equal(viewer.getCurrentPage(), 5);
+      assert.equal(viewer.navigationPreview.layer, null);
+      assert.equal(viewer.pageClip.inert, false);
+      assert.equal(getComputedStyle(viewport).opacity, "1");
+    });
+  }
+
+  it("ignores an abort after a newer destination takes over the picture", async () => {
+    await open({ pages: 8 });
+    const controller = new AbortController();
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const old = viewer.goToPage(5);
+    const picture = viewer.navigationPreview.layer;
+    assert.ok(picture);
+    const cancelled = viewer.navigateToDestination(first.promise, { signal: controller.signal });
+    const latest = viewer.navigateToDestination(second.promise);
+    controller.abort();
+    first.resolve([5, { name: "Fit" }]);
+    assert.equal(await cancelled, false);
+    await old;
+    assert.ok(viewer.navigationPreview.layer === picture, "New destination owns the picture");
+    second.resolve([6, { name: "Fit" }]);
+    assert.equal(await latest, true);
+    await window.waitForFrames(() => !picture.isConnected, {
+      description: "last destination painted",
+    });
+    assert.equal(viewer.getCurrentPage(), 7);
+  });
+
+  for (const [rotation, x, y] of [
+    [90, 0.68, 0.3],
+    [180, 0.7, 0.68],
+    [270, 0.32, 0.7],
+  ]) {
+    it(`retains a clipped image during a ${rotation} degree page redraw`, async ({ mock }) => {
+      await open({ pages: 8 });
+      const { pdfViewer, viewport } = viewer;
+      const page = pdfViewer.getPageView(0);
+      const queue = pdfViewer.renderingQueue;
+      await window.waitForFrames(() => queue.isViewFinished(page), {
+        description: "original canvas",
+      });
+      // Mark an asymmetric position, independent of font and raster density.
+      const source = page.canvas;
+      const context = source.getContext("2d");
+      context.save();
+      context.resetTransform();
+      context.fillStyle = "red";
+      context.fillRect(
+        source.width * 0.28,
+        source.height * 0.3,
+        source.width * 0.04,
+        source.height * 0.04,
+      );
+      context.restore();
+      mock.method(queue, "renderView", () => false);
+      viewer.setScale(1.5);
+      await viewer.rotate(rotation);
+      viewport.scrollTo(
+        page.div.offsetLeft + (page.div.offsetWidth - viewport.clientWidth) / 2,
+        page.div.offsetTop + (page.div.offsetHeight - viewport.clientHeight) / 2,
+      );
+      const rect = source.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      assert.ok(rect.left < bounds.left && rect.top < bounds.top, "Both axes are cropped");
+      await viewer.goToPage(5);
+      const copy = viewer.navigationPreview.layer.querySelector("canvas");
+      const cut = copy.getBoundingClientRect();
+      assert.ok(cut.width <= bounds.width && cut.height <= bounds.height);
+      const pixel = copy
+        .getContext("2d")
+        .getImageData(
+          ((rect.left + x * rect.width - cut.left) * copy.width) / cut.width,
+          ((rect.top + y * rect.height - cut.top) * copy.height) / cut.height,
+          1,
+          1,
+        );
+      assert.deepEqual([...pixel.data], [255, 0, 0, 255]);
+    });
+  }
+
   it("holds the last complete picture when reloading during a page jump", async ({ mock }) => {
     await open({ pages: 8 });
     const { pdfViewer, viewport } = viewer;

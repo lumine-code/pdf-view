@@ -26,18 +26,38 @@ describe("PDF viewing performance", () => {
       try {
         await viewer.whenReady();
         const loaded = performance.now();
-        await conditionPromise(() => viewer.firstPaintAt, "large PDF first render", 60000);
+        const { pdfViewer } = viewer;
+        const ready = (number) => {
+          const sheet = pdfViewer.getPageView(number - 1);
+          return (
+            !viewer.navigationPreview.layer &&
+            !viewer.reloadPreview.layer &&
+            sheet?.canvas?.isConnected &&
+            pdfViewer.renderingQueue.isViewFinished(sheet)
+          );
+        };
+        // A 100 ms timer hides the difference between a one-frame jump and
+        // several blank frames. Wait for the requested image to replace the
+        // preview, including on a return to a buffered page.
+        await window.waitForFrames(() => viewer.firstPaintAt && ready(1), {
+          frames: 3600,
+          description: "first PDF sheet",
+        });
+        const firstFrameMs = performance.now() - started;
         const initialBytes = viewer.document.bytesRead;
         const jumps = [];
         for (const page of [viewer.getPageCount(), Math.ceil(viewer.getPageCount() / 2), 1]) {
           const from = performance.now();
           viewer.goToPage(page);
-          await conditionPromise(
-            () => viewer.pdfViewer.getPageView(page - 1)?.renderingState === 3,
-            "destination rendered",
-            60000,
+          let frames = 0;
+          await window.waitForFrames(
+            () => {
+              frames++;
+              return ready(page);
+            },
+            { frames: 3600, description: `PDF sheet ${page} after navigation` },
           );
-          jumps.push({ page, ms: performance.now() - from });
+          jumps.push({ page, ms: performance.now() - from, frames });
         }
         const searchStarted = performance.now();
         const adapter = viewer.getSearchAdapter();
@@ -80,6 +100,7 @@ describe("PDF viewing performance", () => {
           pages: viewer.getPageCount(),
           loadMs: loaded - started,
           firstPaintMs: viewer.firstPaintAt - started,
+          firstFrameMs,
           bytesReadAtFirstPaint: initialBytes,
           jumps,
           searchMs,

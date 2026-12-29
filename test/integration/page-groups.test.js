@@ -39,6 +39,115 @@ describe("Large PDF page groups", () => {
   const page = (number) => viewer.pdfViewer.getPageView(number - 1);
   const groups = () => [...viewer.pagesElement.querySelectorAll(".pdf-view-page-group")];
 
+  it("skips the flat column and draws the linked sheet first", async ({ mock }) => {
+    const file = path.join(directory, "linked.pdf");
+    fs.writeFileSync(file, createPdf({ pages: count, pageTreeGroupSize: 24 }));
+    viewer = main.createViewer(file, "#page=325&zoom=125");
+    viewer.element.style.cssText = "position:absolute;width:720px;height:300px;top:0;left:0";
+    viewer.initializeRuntime();
+    const { pdfViewer, eventBus } = viewer;
+    const started = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const geometry = viewer.ensurePageGeometry.bind(viewer);
+    mock.method(viewer, "ensurePageGeometry", async (number) => {
+      if (number === 325) {
+        started.resolve();
+        await gate.promise;
+      }
+      return geometry(number);
+    });
+    const draws = [];
+    eventBus.on("pagerender", ({ pageNumber, source }) => draws.push([pageNumber, source.scale]));
+    const visible = pdfViewer._getVisiblePages.bind(pdfViewer);
+    let flat = false;
+    mock.method(pdfViewer, "_getVisiblePages", () => {
+      const result = visible();
+      if (!viewer.pageGroups.active && result.views.length) flat = true;
+      return result;
+    });
+    await lumine.workspace.open(viewer);
+    try {
+      await started.promise;
+      await new Promise(requestAnimationFrame);
+      assert.equal(page(1).div.checkVisibility({ checkOpacity: true }), false);
+      assert.equal(viewer.pageClip.getAttribute("aria-hidden"), "true");
+      assert.equal(viewer.statusElement.hidden, false);
+      assert.equal(draws.length, 0);
+    } finally {
+      gate.resolve();
+    }
+    await viewer.whenReady();
+    assert.equal(viewer.pagesElement.hidden, false);
+    assert.equal(viewer.pageClip.hasAttribute("aria-hidden"), false);
+    assert.equal(flat, false, "Never measure visible paper in the flat intermediate column");
+    assert.match(page(count).div.getAttribute("aria-label"), /387/);
+    await rendered(325);
+    assert.ok(page(325).canvas.checkVisibility({ checkOpacity: true }));
+    assert.deepEqual(draws[0], [325, 1.25]);
+    assert.equal(page(1).canvas, null);
+    assert.equal(viewer.getCurrentPage(), 325);
+    assert.ok(viewer.firstPaintAt > 0);
+    await viewer.reload();
+    await rendered(325);
+    assert.match(page(count).div.getAttribute("aria-label"), /387/);
+    assert.equal(viewer.pageClip.hasAttribute("aria-hidden"), false);
+  });
+
+  it("restores interaction when a replacement changes the size of the document", async () => {
+    await open();
+    for (const pages of [3, count]) {
+      fs.writeFileSync(viewer.getPath(), createPdf({ pages, pageTreeGroupSize: 24 }));
+      await viewer.reload();
+      await rendered(1);
+      assert.equal(viewer.getPageCount(), pages);
+      assert.equal(viewer.pagesElement.hidden, false);
+      assert.equal(viewer.pageClip.inert, false);
+      assert.equal(viewer.pageClip.hasAttribute("aria-hidden"), false);
+      assert.equal(page(1).div.inert, false);
+      assert.ok(page(1).canvas.checkVisibility({ checkOpacity: true }));
+      assert.match(page(pages).div.getAttribute("aria-label"), new RegExp(String(pages)));
+    }
+  });
+
+  it("blocks cached and newly drawn paper during a jump without muting every placeholder", async ({
+    mock,
+  }) => {
+    await open();
+    const { viewport, pdfViewer, pageClip } = viewer;
+    const first = page(1);
+    const target = page(325);
+    const unused = page(240);
+    const queue = pdfViewer.renderingQueue;
+    const render = queue.renderView.bind(queue);
+    const hold = mock.method(queue, "renderView", (sheet) =>
+      sheet === target ? false : render(sheet),
+    );
+    const control = document.createElement("button");
+    first.div.append(control);
+    control.focus({ preventScroll: true });
+    assert.ok(document.activeElement === control, "A loaded sheet can own focus");
+    await viewer.goToPage(325);
+    assert.equal(pageClip.inert, false);
+    assert.equal(pageClip.getAttribute("aria-hidden"), "true");
+    assert.equal(first.div.inert, true);
+    assert.equal(unused.div.inert, false);
+    control.focus({ preventScroll: true });
+    assert.ok(document.activeElement === viewport, "Covered links cannot acquire focus");
+    let blocked;
+    viewer.eventBus.on("pagerender", ({ source }) => {
+      if (source === target) blocked = target.div.inert;
+    });
+    hold.mock.restore();
+    pdfViewer.update();
+    await rendered(325);
+    assert.equal(blocked, true);
+    assert.equal(pageClip.hasAttribute("aria-hidden"), false);
+    assert.equal(first.div.inert, false);
+    assert.equal(target.div.inert, false);
+    control.focus({ preventScroll: true });
+    assert.ok(document.activeElement === control, "Interaction resumes after the jump");
+  });
+
   it("rounds grouped page widths even before the renderer supplies its pixel step", () => {
     const root = document.createElement("div");
     root.className = "pdf-view";
