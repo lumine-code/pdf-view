@@ -103,7 +103,13 @@ In the vertical single-column layout, PDFs with 256 or more pages use a moving w
 
 The adapter in `lib/pdfjs.js` exposes the paper initializer from the pinned PDF.js viewer, supplies mounted pages to its visibility calculation and mounts a destination before PDF.js scrolls to it. When updating PDF.js, check `test/integration/page-window.test.js` and compare the benchmark's `initialMountedPages` and `jumps[].mountedPages`. If the adapter cannot recognize the relevant code, the viewer uses its original layout.
 
+After zooming out, the rendering queue fills blank visible pages before sharpening existing images. In a vertical column, a previously painted neighbor keeps its scaled image until it comes within one viewport of the visible area. The first draw of an unseen neighbor still runs ahead of scrolling.
+
+PDF.js 6.5.438 can discard the visible canvas when a draw is interrupted. The cancellation adapter keeps the last image on screen, including a partial first paint, and releases the temporary drawing surface. When upgrading PDF.js, run the interrupted draw tests in `test/integration/zoom.test.js` without the adapter to check whether it can be removed.
+
 Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js benchmark/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
+
+`zoomMs` measures the animation. `zoomPaintMs` includes the wait for all visible sheets to finish drawing. `zoomDraws` and `zoomDrawPixels` count canvas draws started during that longer interval and their total pixel area, including any interrupted work.
 
 ## Contributing
 

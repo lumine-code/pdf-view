@@ -66,6 +66,14 @@ describe("PDF viewing performance", () => {
         await adapter.search({ findPattern: "a", caseSensitive: false, useRegex: false });
         const searchMs = performance.now() - searchStarted;
         const viewportBounds = viewer.viewport.getBoundingClientRect();
+        let zoomDraws = 0;
+        let zoomDrawPixels = 0;
+        const countDraw = ({ source }) => {
+          if (!source.canvas) return;
+          zoomDraws++;
+          zoomDrawPixels += source.canvas.width * source.canvas.height;
+        };
+        viewer.eventBus.on("pagerender", countDraw);
         const zoomStarted = performance.now();
         let zoomFrames = 0;
         let maxFrameGapMs = 0;
@@ -92,6 +100,17 @@ describe("PDF viewing performance", () => {
         await viewer.zoomAnimation.promise;
         cancelAnimationFrame(frame);
         const zoomMs = performance.now() - zoomStarted;
+        // The animation ends with a scaled preview. Measure through the
+        // first frame with the final raster on every visible sheet as well.
+        await window.waitForFrames(
+          () => {
+            const { views } = pdfViewer._getVisiblePages();
+            return views.length > 0 && views.every(({ id }) => ready(id));
+          },
+          { frames: 3600, description: "visible PDF sheets after zoom" },
+        );
+        const zoomPaintMs = performance.now() - zoomStarted;
+        viewer.eventBus.off("pagerender", countDraw);
         const report = {
           measuredOn: new Date().toISOString().slice(0, 10),
           platform: process.platform,
@@ -109,6 +128,9 @@ describe("PDF viewing performance", () => {
           jumps,
           searchMs,
           zoomMs,
+          zoomPaintMs,
+          zoomDraws,
+          zoomDrawPixels,
           zoomFrames,
           maxFrameGapMs,
           overviewMarkers:

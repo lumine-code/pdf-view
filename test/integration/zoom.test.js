@@ -77,6 +77,126 @@ describe("PDF adaptive width zoom", () => {
     assert.ok(page.canvas.isConnected && page.canvas.width);
   });
 
+  it("keeps a progressive first paint through an interrupted draw until replacement", async () => {
+    const viewer = await open(1000, 500, { pages: 8 });
+    const { pdfViewer, eventBus } = viewer;
+    const page = pdfViewer.getPageView(5);
+    const queue = pdfViewer.renderingQueue;
+    let partial, scratch, hold;
+    const pause = ({ source }) => {
+      if (source !== page) return;
+      eventBus.off("pagerender", pause);
+      // PDF.js publishes the current pixels when another page takes
+      // priority, even before its usual progressive update interval.
+      scratch = page.canvas;
+      const context = scratch.getContext("2d", { alpha: false });
+      context.fillStyle = "#0077ff";
+      context.fillRect(0, 0, 8, 8);
+      const priority = mock.method(queue, "isHighestPriority", () => false);
+      page.renderTask.onContinue(() => {});
+      priority.mock.restore();
+      partial = page.canvas;
+      hold = mock.method(queue, "renderView", () => false);
+    };
+    eventBus.on("pagerender", pause);
+    viewer.viewport.scrollTop = page.div.offsetTop;
+    pdfViewer.update();
+    await window.waitForFrames(() => partial, { description: "progressive first paint" });
+    assert.ok(partial?.isConnected && partial.width, "Progressive canvas is visible");
+    viewer.setScale(1.75);
+    await new Promise(requestAnimationFrame);
+    assert.ok(partial.isConnected && partial.width, "Preserve the visible pixels during zoom");
+    assert.equal(scratch.width, 0);
+    assert.deepEqual(
+      [...partial.getContext("2d").getImageData(3, 3, 1, 1).data],
+      [0, 119, 255, 255],
+    );
+    hold.mock.restore();
+    pdfViewer.update();
+    await waitForCanvas(page);
+    assert.equal(partial.width, 0);
+    assert.equal(page.div.querySelectorAll(".canvasWrapper > canvas").length, 1);
+  });
+
+  for (const pages of [8, 320]) {
+    it(`reuses distant paper across zooms and sharpens it on approach (${pages} pages)`, async () => {
+      const viewer = await open(1000, 500, { pages });
+      const { pdfViewer, viewport } = viewer;
+      const first = pdfViewer.getPageView(0);
+      const next = pdfViewer.getPageView(1);
+      await waitForCanvas(next);
+      const original = next.canvas;
+      const draw = mock.method(next, "draw");
+      for (const scale of [1.6, 2]) {
+        viewer.setScale(scale);
+        await waitForCanvas(first);
+        // Ask again after the visible sheet has finished, as PDF.js does
+        // when the rest of its annotation work completes.
+        pdfViewer.renderingQueue.renderHighestPriority();
+        await new Promise(requestAnimationFrame);
+        assert.equal(draw.mock.callCount(), 0);
+        assert.ok(next.canvas === original && original.isConnected, "Keep the old image");
+      }
+      viewport.scrollTop = next.div.offsetTop - Math.floor(viewport.clientHeight * 1.75);
+      pdfViewer.update();
+      assert.ok(!pdfViewer._getVisiblePages().ids.has(next.id));
+      await waitForCanvas(next);
+      assert.equal(draw.mock.callCount(), 1);
+      assert.equal(original.width, 0);
+      assert.equal(next.scale, 2);
+      assert.equal(next.div.querySelectorAll(".canvasWrapper > canvas").length, 1);
+    });
+  }
+
+  it("defers the previous sheet until a reversal brings its edge close", async () => {
+    const viewer = await open(1000, 500, { pages: 8 });
+    const { pdfViewer, viewport } = viewer;
+    const first = pdfViewer.getPageView(0);
+    const second = pdfViewer.getPageView(1);
+    await waitForCanvas(second);
+    viewer.setScale(2);
+    viewport.scrollTop = second.div.offsetTop + 1200;
+    pdfViewer.update();
+    await waitForCanvas(second);
+    const draw = mock.method(first, "draw");
+    viewport.scrollTop = second.div.offsetTop + 850;
+    await window.waitForFrames(() => !pdfViewer.scroll.down, {
+      description: "upward scroll within the second sheet",
+    });
+    pdfViewer.update();
+    await new Promise(requestAnimationFrame);
+    assert.equal(draw.mock.callCount(), 0);
+    viewport.scrollTop = second.div.offsetTop + 80;
+    await waitForCanvas(first);
+    assert.equal(draw.mock.callCount(), 1);
+    assert.ok(!pdfViewer._getVisiblePages().ids.has(first.id));
+  });
+
+  it("fills blank visible sheets before sharpening a zoomed preview", async () => {
+    const viewer = await open(1000, 680, { pages: 8 });
+    const { pdfViewer, eventBus } = viewer;
+    const first = pdfViewer.getPageView(0);
+    const second = pdfViewer.getPageView(1);
+    const third = pdfViewer.getPageView(2);
+    await waitForCanvas(second);
+    const original = first.canvas;
+    const draws = [];
+    eventBus.on("pagerender", ({ pageNumber }) => {
+      draws.push(pageNumber);
+      if (pageNumber === 3) pdfViewer.update();
+    });
+    viewer.setScale(0.24);
+    const visible = pdfViewer._getVisiblePages();
+    assert.deepEqual([...visible.ids], [1, 2, 3]);
+    assert.ok(!third.canvas, "Third sheet starts blank");
+    await waitForCanvas(third);
+    assert.equal(draws[0], 3);
+    await waitForCanvas(first);
+    await waitForCanvas(second);
+    assert.equal(original.width, 0);
+    assert.deepEqual(draws.slice(0, 3), [3, 1, 2]);
+  });
+
   async function waitForWidth(viewer, pageNumber = viewer.getCurrentPage()) {
     const page = await viewer.pdfDocument.getPage(pageNumber);
     const width = page.getViewport({
