@@ -18,7 +18,7 @@ Built on Mozilla's PDF.js with native controls, document search and outline navi
 - **SyncTeX**: opens the corresponding source position from the context menu when a SyncTeX service is available.
 - **Source builds**: rebuilds the document associated with the PDF through its registered compiler provider.
 - **Auto-reload**: keeps the loaded PDF readable while its file is rebuilt, preserves the current view when refreshing and pauses reloads while its PDF artifact is being built.
-- **Large documents**: reads ranges from a private disk snapshot on demand, limits page canvases and leaves page rendering to PDF.js's rendering queue.
+- **Large documents** use on-demand reads from a private disk snapshot. The viewer keeps nearby sheets and the PDF.js canvas buffer in the document while using an index of page sizes for distant destinations.
 
 ![Read a generated signal report in the PDF viewer.](.github/demo.png)
 
@@ -98,6 +98,10 @@ Run `npm ci --ignore-scripts` inside this directory, then `npm test` to run both
 Run `node scripts/preview.js "C:/path/to/document.pdf"` to open an isolated preview with the local navigation, search and Tasks packages. The launcher prints the location of the temporary profile containing the preview log and process ID.
 
 ## Performance
+
+In the vertical single-column layout, PDFs with 256 or more pages use a moving window of paper elements. A page keeps its PDF.js identity and coordinates after leaving the window. Bookmarks and search markers use those coordinates without mounting pages. Spreads, other layouts and PDF.js's single-page mode for documents over 10,000 pages use the native layout.
+
+The adapter in `lib/pdfjs.js` exposes the paper initializer from the pinned PDF.js viewer, supplies mounted pages to its visibility calculation and mounts a destination before PDF.js scrolls to it. When updating PDF.js, check `test/integration/page-window.test.js` and compare the benchmark's `initialMountedPages` and `jumps[].mountedPages`. If the adapter cannot recognize the relevant code, the viewer uses its original layout.
 
 Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js benchmark/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.
 

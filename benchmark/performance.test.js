@@ -45,6 +45,8 @@ describe("PDF viewing performance", () => {
         });
         const firstFrameMs = performance.now() - started;
         const initialBytes = viewer.document.bytesRead;
+        const mounted = () => viewer.pagesElement.querySelectorAll(".page").length;
+        const initialMountedPages = mounted();
         const jumps = [];
         for (const page of [viewer.getPageCount(), Math.ceil(viewer.getPageCount() / 2), 1]) {
           const from = performance.now();
@@ -57,7 +59,7 @@ describe("PDF viewing performance", () => {
             },
             { frames: 3600, description: `PDF sheet ${page} after navigation` },
           );
-          jumps.push({ page, ms: performance.now() - from, frames });
+          jumps.push({ page, ms: performance.now() - from, frames, mountedPages: mounted() });
         }
         const searchStarted = performance.now();
         const adapter = viewer.getSearchAdapter();
@@ -101,6 +103,8 @@ describe("PDF viewing performance", () => {
           loadMs: loaded - started,
           firstPaintMs: viewer.firstPaintAt - started,
           firstFrameMs,
+          initialMountedPages,
+          virtualPages: viewer.pageWindow.active,
           bytesReadAtFirstPaint: initialBytes,
           jumps,
           searchMs,

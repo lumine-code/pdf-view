@@ -1326,7 +1326,7 @@ describe("PDF adaptive width zoom", () => {
     }
   });
 
-  it("holds the gap around the zoom anchor across page groups and clears row offsets", async () => {
+  it("holds the gap around a distant zoom anchor and clears row offsets", async () => {
     const viewer = await open(650, 500, { pages: 300, pageTreeGroupSize: 24 });
     setMotion(viewer);
     viewer.setScale(1);

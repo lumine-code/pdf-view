@@ -110,9 +110,7 @@
     box-shadow: 0 0 0 1px var(--base-border-color);
   }
 
-  /* Do not create a pseudo-element style for every distant sheet. */
-  &:not(.pdf-view-page-group > .page)::after,
-  &.pdf-view-framed-page::after {
+  &::after {
     content: "Loading page " attr(data-page-number) "…";
     position: absolute;
     inset: 0;
@@ -127,22 +125,18 @@
   }
 }
 
-.pdf-view .pdf-view-page-group {
-  /* Keep the same gap as PDF.js's borderless vertical layout. */
-  --pdf-view-page-gap: 10px;
-  display: grid;
-  --scale-factor: 1;
+/* The window owns the full measured range while PDF.js draws a small
+   subset of the column. Its native scroll offsets stay document-relative. */
+.pdf-view .pdfViewer.pdf-view-window {
+  position: relative;
+  overflow: clip;
+  overflow-anchor: none;
 }
 
-.pdf-view .pdf-view-page-group > .page {
-  grid-column: 1 / -1;
-  margin-bottom: var(--pdf-view-page-gap);
-}
-
-.pdf-view .pdf-view-page-group > .page:not(.pdf-view-individual-page) {
-  grid-column: 2;
-  width: round(down, 100%, var(--scale-round-x, 1px)) !important;
-  height: auto !important;
+.pdf-view .pdfViewer.pdf-view-window > .page {
+  position: absolute;
+  inset-inline: 0;
+  margin: 0 auto;
 }
 
 .pdf-view .pdf-view-page-frames {

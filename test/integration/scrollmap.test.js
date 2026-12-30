@@ -260,6 +260,50 @@ describe("PDF overview through scrollmap.widget", () => {
     assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
   });
 
+  it("projects detached pages and keeps their markers while the mounted window moves", async ({
+    mock,
+  }) => {
+    lumine.config.set(MAX_DEPTH_CONFIG, 2);
+    viewer.pagesElement = viewer.viewport;
+    viewer.viewport.replaceChildren(pageViews[2].div);
+    const positions = [
+      { top: 0, height: 590, width: 600, viewport: pageViews[0].viewport },
+      { top: 600, height: 800, width: 600, viewport: pageViews[1].viewport },
+    ];
+    const position = mock.fn((index) => positions[index]);
+    viewer.pageWindow = { active: true, revision: 1, position };
+    const widget = await create();
+    const setItems = mock.method(widget, "setItems");
+    const markers = () => widget.items.map(({ prc }) => prc);
+    assert.deepEqual(markers(), [0, 42, 30]);
+    assert.equal(position.mock.callCount(), 2);
+    viewer.viewport.replaceChildren(pageViews[0].div);
+    viewer.viewport.scrollTop = 400;
+    events.emit("view", { location: { pageNumber: 1 } });
+    viewer.eventBus.emit("pagerendered", { pageNumber: 1, source: pageViews[0] });
+    await flushDocumentReads();
+    assert.equal(position.mock.callCount(), 2);
+    assert.equal(setItems.mock.callCount(), 0);
+
+    // Redistribute the same total height without mounting the matching page.
+    positions[1] = { ...positions[1], top: 800, height: 500 };
+    viewer.pageWindow.revision++;
+    events.emit("view");
+    await flushDocumentReads();
+    assert.deepEqual(markers(), [0, 47.5, 40]);
+    assert.equal(position.mock.callCount(), 4);
+    assert.equal(setItems.mock.callCount(), 1);
+    assert.equal(viewer.pdfViewer.getPageView.mock.callCount(), 0);
+    assert.equal(viewer.pdfDocument.getPage.mock.callCount(), 0);
+
+    viewer.pageWindow.active = false;
+    viewer.viewport.replaceChildren(pageViews[1].div);
+    events.emit("view");
+    await flushDocumentReads();
+    assert.deepEqual(markers(), [40, 25]);
+    assert.equal(position.mock.callCount(), 4);
+  });
+
   it("updates lazy bookmark coordinates even when the document height stays the same", async () => {
     lumine.config.set(MAX_DEPTH_CONFIG, 2);
     const widget = await create();
@@ -611,6 +655,59 @@ describe("PDF scrollmap provider edges and pane ownership", () => {
     observations.add(viewer.fileObservation);
     return viewer;
   }
+
+  it(
+    "places a distant bookmark and search result before the real sheet is mounted",
+    { timeout: 30000 },
+    async () => {
+      const count = 384;
+      const index = count - 1;
+      fs.writeFileSync(
+        file,
+        createPdf({
+          pages: count,
+          pageTreeGroupSize: 24,
+          outline: [{ title: "Closing chapter", page: index, top: 792 }],
+        }),
+      );
+      consume(FakeSimplemap);
+      const viewer = createViewer();
+      viewer.element.style.cssText = "position:absolute;width:1000px;height:800px;top:0;left:0";
+      await lumine.workspace.open(viewer);
+      await viewer.whenReady();
+      const { pdfViewer, viewport } = viewer;
+      const widget = main.owner.scrollmaps.get(viewer).simplemap;
+      const marker = (name) => widget.items.find(({ cls }) => cls === name);
+      assert.equal(viewer.pageWindow.active, true);
+      await conditionPromise(() => marker("marker-pdf-h1"), "last PDF bookmark", 10000);
+      assert.ok(pdfViewer.getPageView(index).div === null, "A bookmark needs no mounted page");
+      await viewer.getSearchAdapter().search({ findPattern: `integration page ${count}` });
+      await window.waitForFrames(() => marker("marker-pdf-search"), {
+        description: "last PDF search result",
+      });
+      assert.ok(pdfViewer.getPageView(index).div === null, "A search needs no mounted page");
+      const heading = marker("marker-pdf-h1").prc;
+      const match = marker("marker-pdf-search").prc;
+      await viewer.getSearchAdapter().selectNext({ mode: "center" });
+      const sheet = pdfViewer.getPageView(index);
+      await window.waitForFrames(
+        () =>
+          sheet.canvas?.isConnected &&
+          !viewer.navigationPreview.layer &&
+          sheet.div.querySelector(".highlight.selected"),
+        {
+          description: "selected result on the last PDF sheet",
+        },
+      );
+      const top =
+        sheet.div.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top -
+        viewport.clientTop +
+        viewport.scrollTop;
+      assertClose(heading, (top / viewport.scrollHeight) * 100, 2);
+      assertClose(match, heading, 2);
+    },
+  );
 
   it("keeps one widget alive until the shared class's last edge retires", () => {
     class Widget extends FakeSimplemap {}

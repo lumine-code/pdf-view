@@ -632,6 +632,51 @@ test("tracks leading pages through empty state changes and clears the boundary w
   }
 });
 
+test("tracks a distant bookmark without mounting its sheet or remeasuring on scroll", async (t) => {
+  const { item, notifications, observe } = fixture([
+    { title: "Distant chapter", dest: [386, { name: "XYZ" }, 0, 300, null] },
+  ]);
+  item.pdfDocument.numPages = 500;
+  attachPageGeometry(item, { 386: 386000 });
+  const sheet = item.pdfViewer.getPageView(386);
+  const lookup = t.mock.method(item.pdfViewer, "getPageView");
+  const bounds = t.mock.method(item.viewport, "getBoundingClientRect");
+  let geometry = { top: 386000, height: 500, width: 400, viewport: sheet.viewport };
+  item.pageWindow = {
+    active: true,
+    revision: 1,
+    position: t.mock.fn((index) => (index === 386 ? geometry : null)),
+  };
+  const subscription = observe();
+  t.after(() => subscription.dispose());
+  await until(() => notifications.at(-1)?.options.loading === false);
+  const boundary = () => notifications.at(-1).options.scrollBoundary;
+  assert.equal(boundary(), "start");
+  // The destination is 700 viewport units down, or 350 layout pixels.
+  item.viewport.scrollTop = 385949;
+  item.emit("view", { location: { pageNumber: 386 } });
+  assert.equal(boundary(), "start");
+  item.viewport.scrollTop++;
+  item.emit("view", { location: { pageNumber: 386 } });
+  assert.equal(boundary(), null);
+  geometry = { ...geometry, top: 386100 };
+  item.pageWindow.revision++;
+  item.emit("view", { location: { pageNumber: 386 } });
+  assert.equal(boundary(), "start");
+  item.viewport.scrollTop = 386450;
+  item.emit("view", { location: { pageNumber: 387, top: 300 } });
+  assert.equal(boundary(), null);
+  assert.equal(notifications.at(-1).headers[0].currentCount, 1);
+  assert.equal(item.pageWindow.position.mock.callCount(), 2);
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(bounds.mock.callCount(), 0);
+
+  item.pageWindow.active = false;
+  item.emit("view", { location: { pageNumber: 386 } });
+  assert.equal(item.pageWindow.position.mock.callCount(), 2);
+  assert.equal(bounds.mock.callCount(), 1);
+});
+
 test("uses real destination coordinates for a preamble on the first bookmarked page", async () => {
   const { item, notifications, observe } = fixture([
     { title: "Late", dest: [0, { name: "XYZ" }, 0, 100, null] },
