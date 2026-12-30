@@ -103,6 +103,10 @@ In the vertical single-column layout, PDFs with 256 or more pages use a moving w
 
 The adapter in `lib/pdfjs.js` exposes the paper initializer from the pinned PDF.js viewer, supplies mounted pages to its visibility calculation and mounts a destination before PDF.js scrolls to it. When updating PDF.js, check `test/integration/page-window.test.js` and compare the benchmark's `initialMountedPages` and `jumps[].mountedPages`. If the adapter cannot recognize the relevant code, the viewer uses its original layout.
 
+Covered tabs share a 16,777,216 pixel allowance for offscreen page canvases, including unfinished prefetches (about 64 MiB at four bytes per pixel). The last visible sheets of each tab, active panes and navigation previews are separate. The viewer frees older spare pages during idle time, up to three per callback. If a late scroll invalidates the last visible range, cleanup skips that tab until its position is known again.
+
+Run `node scripts/test.js benchmark/canvas-cache.test.js` to measure the retained pixel count across twelve documents and verify that the first frame reuses each visible canvas at both scroll offsets. Canvas area measures page images only. It does not include PDF workers, decoded resources or compositor copies.
+
 After zooming out, the rendering queue fills blank visible pages before sharpening existing images. In a vertical column, a previously painted neighbor keeps its scaled image until it comes within one viewport of the visible area. The first draw of an unseen neighbor still runs ahead of scrolling.
 
 When another tab covers a PDF, drawing pauses at the next PDF.js render callback. The queue resumes that task only when it selects the same sheet again. A page jump keeps its last complete picture while the tab is hidden and until the destination can replace it on return. The timeout for a stalled jump runs only while the picture is visible.

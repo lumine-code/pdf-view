@@ -40,6 +40,113 @@ describe("Large PDF page window", () => {
   const mounted = () => [...viewer.pagesElement.querySelectorAll(".page")];
   const position = (number) => viewer.pageWindow.position(number - 1);
 
+  for (const pages of [32, count]) {
+    it(`reclaims spare canvases without losing a two-sheet return or a later redraw (${pages} pages)`, async (t) => {
+      const other = await lumine.workspace.open();
+      await open({ pages });
+      const { renderScheduler, viewport, pdfViewer } = viewer;
+      renderScheduler.cache = new renderScheduler.cache.constructor(0);
+      const cache = renderScheduler.cache;
+      const pane = lumine.workspace.paneForItem(viewer);
+      const early = page(1).canvas;
+      await jump(14);
+      await rendered(15);
+      viewport.scrollTop = page(15).div.offsetTop - 140;
+      await window.waitForFrames(() => renderScheduler.visible?.has(15), {
+        description: "the second sheet to enter the visible range",
+      });
+      const top = viewport.scrollTop;
+      const images = [page(14).canvas, page(15).canvas];
+      assert.deepEqual([...pdfViewer._getVisiblePages().ids], [14, 15]);
+      const visible = t.mock.method(pdfViewer, "_getVisiblePages");
+      pane.activateItem(other);
+      await window.waitForFrames(() => early.width === 0, {
+        description: "idle release of the first PDF sheet",
+      });
+      assert.equal(visible.mock.callCount(), 0);
+      assert.equal(cache.pixels, 0);
+      pane.activateItem(viewer);
+      await new Promise(requestAnimationFrame);
+      assert.equal(viewport.scrollTop, top);
+      for (const [i, canvas] of images.entries())
+        assert.ok(
+          canvas === page(14 + i).canvas && canvas.isConnected && canvas.width,
+          "Keep both visible canvases",
+        );
+      await jump(1);
+      assert.ok(page(1).canvas !== early && page(1).canvas.width, "Rebuild an evicted sheet");
+      await window.waitForFrames(() => page(1).div.querySelector(".endOfContent"), {
+        description: "text layer on the restored sheet",
+      });
+      assert.match(page(1).div.textContent, /integration page 1/);
+    });
+  }
+
+  it("cancels a hidden prefetch over budget and redraws it when requested", async () => {
+    const other = await lumine.workspace.open();
+    await open();
+    const { renderScheduler, eventBus } = viewer;
+    const pane = lumine.workspace.paneForItem(viewer);
+    renderScheduler.cache = new renderScheduler.cache.constructor(0);
+    const started = ({ source }) => {
+      if (source !== page(15)) return;
+      eventBus.off("pagerender", started);
+      pane.activateItem(other);
+    };
+    eventBus.on("pagerender", started);
+    await viewer.goToPage(14);
+    await window.waitForFrames(
+      () => viewer.paneInactive && !page(15).renderTask && !page(15).canvas,
+      {
+        description: "release a parked offscreen canvas",
+      },
+    );
+    const picture = page(14).canvas;
+    assert.ok(picture?.isConnected && picture.width, "Keep the visible page");
+    pane.activateItem(viewer);
+    await jump(15);
+    assert.ok(page(15).canvas.isConnected && page(15).canvas.width, "Recover cancelled prefetch");
+  });
+
+  it("keeps a buffered destination reached just before the pane is covered", async () => {
+    const other = await lumine.workspace.open();
+    await open();
+    const { viewport, renderScheduler } = viewer;
+    const pane = lumine.workspace.paneForItem(viewer);
+    const first = page(1).canvas;
+    await jump(14);
+    await rendered(15);
+    renderScheduler.cache = new renderScheduler.cache.constructor(0);
+    const cache = renderScheduler.cache;
+    // Chromium delivers the scroll notification after the tab switch.
+    viewport.scrollTop = 0;
+    pane.activateItem(other);
+    await new Promise(requestAnimationFrame);
+    await new Promise((resolve) => requestIdleCallback(resolve));
+    await window.waitForFrames(() => cache.idle == null, {
+      description: "retiring the old visible range",
+    });
+    assert.ok(first.isConnected && first.width, "Do not evict the new reading position");
+    pane.activateItem(viewer);
+    await new Promise(requestAnimationFrame);
+    assert.ok(page(1).canvas === first && first.isConnected, "Return to the already painted sheet");
+    assert.equal(viewport.scrollTop, 0);
+  });
+
+  it("removes a covered PDF from the shared budget when its document closes", async () => {
+    const other = await lumine.workspace.open();
+    await open();
+    await rendered(2);
+    const { cache } = viewer.renderScheduler;
+    lumine.workspace.paneForItem(viewer).activateItem(other);
+    await window.waitForFrames(() => cache.pages.has(viewer), {
+      description: "hidden PDF in the shared budget",
+    });
+    await viewer.destroy();
+    assert.equal(cache.pages.has(viewer), false);
+    assert.equal(cache.pixels, 0);
+  });
+
   it("keeps the active canvas and its outline fixed when an earlier page changes height", async () => {
     const pageSizes = Array.from({ length: count }, () => [612, 792]);
     pageSizes[24] = [612, 1800];
