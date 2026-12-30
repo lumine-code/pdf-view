@@ -188,7 +188,7 @@ describe("PDF rendering during scrolling and tab changes", () => {
     await window.waitForFrames(() => viewer.paneInactive && task?.onContinue.mock.callCount(), {
       description: "first batch of PDF drawing commands behind the other tab",
     });
-    return { pane, draw, task, canvas, steps };
+    return { pane, other, draw, task, canvas, steps };
   }
 
   it("parks an in-flight canvas and resumes it once on the same sheet", async () => {
@@ -222,6 +222,61 @@ describe("PDF rendering during scrolling and tab changes", () => {
     });
     assert.equal(draw.mock.callCount(), 1);
     assert.ok(steps.mock.callCount() > 0);
+  });
+
+  it("shows resumed paper before extracting text and cancels that frame on hide", async () => {
+    const { pane, other, canvas } = await coverDuringDraw();
+    const stream = mock.method(page.pdfPage, "streamTextContent");
+    // Cover it again at the exact handoff from the canvas to the text layer.
+    const schedule = scheduler.frame.schedule.bind(scheduler.frame);
+    let covered = false;
+    mock.method(scheduler.frame, "schedule", (owner, callback) => {
+      schedule(owner, callback);
+      if (!covered && scheduler.pending.has(page.textLayer)) {
+        covered = true;
+        pane.activateItem(other);
+      }
+    });
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => covered && !scheduler.frame.pending, {
+      description: "cancelled text frame on second tab switch",
+    });
+    assert.ok(canvas.isConnected && canvas.width, "Keep the completed raster");
+    assert.equal(stream.mock.callCount(), 0);
+    pane.activateItem(viewer);
+    await conditionPromise(
+      () => page.div.querySelector(".endOfContent"),
+      "selectable text after return",
+    );
+    assert.equal(stream.mock.callCount(), 1);
+    assert.ok(page.canvas === canvas, "Text did not replace the image");
+  });
+
+  it("does not draw behind a tab that covers the PDF again during reveal", async () => {
+    const { pane, other, task, canvas, draw } = await coverDuringDraw();
+    const resume = scheduler.resumeCanvas.bind(scheduler);
+    let covered = false;
+    mock.method(scheduler, "resumeCanvas", (candidate) => {
+      resume(candidate);
+      if (candidate === task && !covered) {
+        covered = true;
+        pane.activateItem(other);
+      }
+    });
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => covered && viewer.paneInactive, {
+      description: "second tab switch after selecting the parked canvas",
+    });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.ok(page.renderTask === task, "Hidden raster must still be parked");
+    assert.equal(canvas.isConnected, false);
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => viewer.pdfViewer.renderingQueue.isViewFinished(page), {
+      description: "first visible raster after the second reveal",
+    });
+    assert.equal(draw.mock.callCount(), 1);
+    assert.ok(page.canvas === canvas && canvas.isConnected, "Keep the original canvas");
   });
 
   it("drops a parked draw if zoom replaces its task before the next frame", async () => {

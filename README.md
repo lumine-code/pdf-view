@@ -107,6 +107,10 @@ After zooming out, the rendering queue fills blank visible pages before sharpeni
 
 When another tab covers a PDF, drawing pauses at the next PDF.js render callback. The queue resumes that task only when it selects the same sheet again. A page jump keeps its last complete picture while the tab is hidden and until the destination can replace it on return. The timeout for a stalled jump runs only while the picture is visible.
 
+On return, a complete text page with up to 256 drawing commands and 1024 glyphs can resume before the next animation frame. Images, paths and longer pages keep the regular frame schedule so the preview can appear promptly. The per-task adapter in `lib/pdfjs.js` also checks visibility before an already queued frame draws. When updating PDF.js, verify the task hooks with `test/integration/page-render-scheduler.test.js` and run `node scripts/test.js benchmark/tab-return.test.js` to compare the first frame and the complete sheet for text and vector pages.
+
+The resumed page can show its canvas before the selectable text layer starts on the next frame. Search highlights and active selections bypass this delay. Switching tabs again suspends the text request until the PDF is visible.
+
 PDF.js 6.5.438 can discard the visible canvas when a draw is interrupted. The cancellation adapter keeps the last image on screen, including a partial first paint, and releases the temporary drawing surface. When upgrading PDF.js, run the interrupted draw tests in `test/integration/zoom.test.js` without the adapter to check whether it can be removed.
 
 Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js benchmark/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.

@@ -7,6 +7,7 @@ function createPdf({
   prefix = "",
   tail = "",
   pagePadding = 0,
+  pageGraphics,
   pageTreeGroupSize = 0,
 } = {}) {
   const objects = ["", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
@@ -20,7 +21,7 @@ function createPdf({
   for (let index = 0; index < pages; index++) {
     const parent = groupRefs.length ? groupRefs[Math.floor(index / pageTreeGroupSize)] : 2;
     const [width, height] = pageSizes[index] ?? [612, 792];
-    const contents = `BT /F1 14 Tf 72 720 Td ${literal(`PDF integration page ${index + 1}`)} Tj ET${" ".repeat(pagePadding)}`;
+    const contents = `BT /F1 14 Tf 72 720 Td ${literal(`PDF integration page ${index + 1}`)} Tj ET${" ".repeat(pagePadding)}${pageGraphics?.(index + 1) ?? ""}`;
     const stream = add(
       `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}\nendstream`,
     );
