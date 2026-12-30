@@ -125,15 +125,18 @@
   }
 }
 
-/* The window owns the full measured range while PDF.js draws a small
-   subset of the column. Its native scroll offsets stay document-relative. */
-.pdf-view .pdfViewer.pdf-view-window {
-  position: relative;
-  overflow: clip;
+/* The window corrects the reading point itself. Exclude both the paper and
+   its sibling outlines from Chromium's automatic scroll compensation. */
+.pdf-view .pdf-view-container.pdf-view-window {
   overflow-anchor: none;
 }
 
-.pdf-view .pdfViewer.pdf-view-window > .page {
+.pdf-view .pdf-view-window .pdfViewer {
+  position: relative;
+  overflow: clip;
+}
+
+.pdf-view .pdf-view-window .pdfViewer > .page {
   position: absolute;
   inset-inline: 0;
   margin: 0 auto;

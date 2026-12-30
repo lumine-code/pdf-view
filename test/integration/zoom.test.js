@@ -1357,6 +1357,108 @@ describe("PDF adaptive width zoom", () => {
     }
   });
 
+  it("corrects a late paper height during a zoom before the next animation callback", async () => {
+    const pageSizes = Array.from({ length: 387 }, () => [612, 792]);
+    pageSizes[24] = [612, 1800];
+    const viewer = await open(720, 500, { pageSizes, pageTreeGroupSize: 24 });
+    setMotion(viewer);
+    viewer.setScale(1);
+    await viewer.goToPage(201);
+    const page = viewer.pdfViewer.getPageView(200);
+    await waitForCanvas(page);
+    await twoFrames();
+    const clock = useAnimationClock(viewer);
+    try {
+      const zoom = viewer.setScale(2, { smooth: true });
+      clock.frame(75);
+      const top = page.div.getBoundingClientRect().top;
+      assert.ok(viewer.previewScale > 1);
+      const sample = () => ({
+        top: page.div.getBoundingClientRect().top,
+        offset: page.div.offsetTop,
+        scroll: viewer.viewport.scrollTop,
+        transform: viewer.pagesElement.style.transform,
+        anchor: viewer.zoomAnimation.anchor?.pageNumber,
+        scale: viewer.previewScale,
+        translate: page.div.style.translate,
+        pending: !!viewer.pageWindow.deferred,
+      });
+      const before = sample();
+      await viewer.ensurePageGeometry(25);
+      assert.ok(
+        Math.abs(page.div.getBoundingClientRect().top - top) < 1,
+        JSON.stringify({ before, after: sample() }),
+      );
+      clock.frame(150);
+      await zoom;
+      assert.equal(viewer.getCurrentPage(), 201);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  for (const complete of [false, true]) {
+    it(`keeps projected sheets through a queue update until zoom-out is ${complete ? "committed" : "cancelled"}`, async () => {
+      const viewer = await open(1000, 420, {
+        pageSizes: Array.from({ length: 387 }, () => [612, 180]),
+        pageTreeGroupSize: 24,
+      });
+      setMotion(viewer);
+      viewer.setScale(1);
+      await viewer.goToPage(193);
+      const { pdfViewer, viewport, pagesElement, frames } = viewer;
+      await waitForCanvas(pdfViewer.getPageView(192));
+      await twoFrames();
+      const original = frames.frames.size;
+      const bounds = viewport.getBoundingClientRect();
+      const mounted = () => [...pagesElement.querySelectorAll(".page")];
+      const visible = () =>
+        mounted().filter((sheet) => {
+          const rect = sheet.getBoundingClientRect();
+          return rect.bottom > bounds.top && rect.top < bounds.bottom;
+        });
+      const clock = useAnimationClock(viewer);
+      try {
+        const finished = viewer.setScale(0.1, { smooth: true });
+        clock.frame(130);
+        const projected = visible();
+        assert.ok(projected.length >= 12, "The preview extends beyond the native page window");
+        const edges = [projected[0], projected.at(-1)].map((sheet) => ({
+          sheet,
+          frame: frames.frames.get(sheet),
+        }));
+        const checkEdges = () => {
+          for (const { sheet, frame } of edges) {
+            assert.ok(sheet.isConnected, "Keep the projected paper mounted");
+            assert.ok(frame?.isConnected && frames.frames.get(sheet) === frame, "Keep its outline");
+          }
+        };
+        checkEdges();
+        // A late scroll update and a completed draw both query the native
+        // viewport while the transformed column shows many more sheets.
+        pdfViewer.update();
+        pdfViewer.renderingQueue.renderHighestPriority();
+        checkEdges();
+        await twoFrames();
+        checkEdges();
+        if (complete) clock.frame(150);
+        else viewer.setScale(1);
+        await finished;
+        assert.equal(viewer.previewScale, null);
+        assert.equal(pdfViewer.currentScale, complete ? 0.1 : 1);
+        assert.equal(frames.frames.size, visible().length + 4);
+        if (!complete) assert.equal(frames.frames.size, original);
+        assert.ok(mounted().length <= frames.frames.size + pdfViewer.getCachedPageViews().size + 4);
+        assert.ok(
+          mounted().every((sheet) => !sheet.style.translate),
+          "Clear preview offsets",
+        );
+      } finally {
+        clock.restore();
+      }
+    });
+  }
+
   it("restores the original range of frames when a preview is reset to its base scale", async () => {
     const viewer = await open(650, 500, { pages: 100 });
     setMotion(viewer);

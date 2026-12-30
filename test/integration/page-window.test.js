@@ -64,27 +64,85 @@ describe("Large PDF page window", () => {
     }
   });
 
-  it("applies pending height corrections before revealing a retained tab", async () => {
+  for (const publish of [false, true])
+    it(`applies pending height corrections after a ${publish ? "published" : "same-turn"} scroll and tab switch`, async () => {
+      const other = await lumine.workspace.open();
+      const pageSizes = Array.from({ length: count }, () => [612, 792]);
+      pageSizes[24] = [612, 1200];
+      pageSizes[25] = [612, 400];
+      await open({ pageSizes });
+      await jump(201);
+      const { viewport, pdfViewer } = viewer;
+      viewport.scrollTop += 170;
+      if (publish) pdfViewer.update();
+      const pane = lumine.workspace.paneForItem(viewer);
+      const canvas = page(201).canvas;
+      pane.activateItem(other);
+      await new Promise(requestAnimationFrame);
+      await viewer.ensurePageGeometry(25);
+      await viewer.ensurePageGeometry(26);
+      pane.activateItem(viewer);
+      await new Promise(requestAnimationFrame);
+      assert.ok(page(201).canvas === canvas, "Keep the retained image");
+      assert.equal(viewport.scrollTop, position(201).top + 170);
+      assert.equal(viewer.getCurrentPage(), 201);
+    });
+
+  it("respects an explicit scroll to zero after a hidden size correction", async () => {
     const other = await lumine.workspace.open();
     const pageSizes = Array.from({ length: count }, () => [612, 792]);
     pageSizes[24] = [612, 1200];
-    pageSizes[25] = [612, 400];
     await open({ pageSizes });
     await jump(201);
-    const { viewport, pdfViewer } = viewer;
-    viewport.scrollTop += 170;
-    pdfViewer.update();
     const pane = lumine.workspace.paneForItem(viewer);
-    const canvas = page(201).canvas;
     pane.activateItem(other);
     await new Promise(requestAnimationFrame);
     await viewer.ensurePageGeometry(25);
-    await viewer.ensurePageGeometry(26);
+    viewer.viewport.scrollTop = 0;
     pane.activateItem(viewer);
     await new Promise(requestAnimationFrame);
-    assert.ok(page(201).canvas === canvas, "Keep the retained image");
-    assert.equal(viewport.scrollTop, position(201).top + 170);
-    assert.equal(viewer.getCurrentPage(), 201);
+    assert.equal(viewer.viewport.scrollTop, 0);
+    await rendered(1);
+    assert.equal(viewer.getCurrentPage(), 1);
+  });
+
+  it("jumps past the old scroll limit on the same turn as a tab return", async () => {
+    const other = await lumine.workspace.open();
+    const pageSizes = Array.from({ length: count }, () => [612, 792]);
+    pageSizes[24] = [612, 2000];
+    await open({ pageSizes });
+    const pane = lumine.workspace.paneForItem(viewer);
+    pane.activateItem(other);
+    await new Promise(requestAnimationFrame);
+    await viewer.ensurePageGeometry(25);
+    pane.activateItem(viewer);
+    viewer.goToPage(count);
+    assert.equal(viewer.getCurrentPage(), count);
+    await rendered(count);
+    assert.equal(viewer.viewport.scrollTop, position(count).top);
+    assert.ok(page(count).canvas.checkVisibility({ checkOpacity: true }));
+  });
+
+  it("queries a one-page scroll and reversal without mutating paper in the visibility pass", async () => {
+    await open();
+    await jump(120);
+    const { pdfViewer, viewport, pagesElement } = viewer;
+    const observer = new MutationObserver(() => {});
+    observer.observe(pagesElement, { childList: true });
+    try {
+      for (const number of [121, 122, 121, 120, 119, 118, 119]) {
+        viewport.scrollTop = position(number).top;
+        observer.takeRecords();
+        const { first } = pdfViewer._getVisiblePages();
+        assert.equal(first.id, number);
+        assert.equal(observer.takeRecords().length, 0, "Reserve changes belong with frame writes");
+        pdfViewer.update();
+        assert.ok(page(number).div.isConnected);
+        assert.ok(mounted().length <= 24);
+      }
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it("reveals a cold PDF coordinate and keeps the previous canvas in place during reload", async ({
