@@ -105,6 +105,8 @@ The adapter in `lib/pdfjs.js` exposes the paper initializer from the pinned PDF.
 
 After zooming out, the rendering queue fills blank visible pages before sharpening existing images. In a vertical column, a previously painted neighbor keeps its scaled image until it comes within one viewport of the visible area. The first draw of an unseen neighbor still runs ahead of scrolling.
 
+When another tab covers a PDF, drawing pauses at the next PDF.js render callback. The queue resumes that task only when it selects the same sheet again. A page jump keeps its last complete picture while the tab is hidden and until the destination can replace it on return. The timeout for a stalled jump runs only while the picture is visible.
+
 PDF.js 6.5.438 can discard the visible canvas when a draw is interrupted. The cancellation adapter keeps the last image on screen, including a partial first paint, and releases the temporary drawing surface. When upgrading PDF.js, run the interrupted draw tests in `test/integration/zoom.test.js` without the adapter to check whether it can be removed.
 
 Set `PDF_VIEW_BENCH_FILE` to the absolute path of a local PDF and run `node scripts/test.js benchmark/performance.test.js`. Set `PDF_VIEW_BENCH_OUTPUT` to choose where to write the JSON report. By default the test writes `performance.json` in a temporary directory and prints its path. Reports contain timings, byte counts, page counts and memory usage without the document path, contents or query. The supplied test document stays outside this repository.

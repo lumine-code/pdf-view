@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createPdf } = require("../helpers/pdf-fixture");
 
-describe("PDF text layers during rapid scrolling", () => {
+describe("PDF rendering during scrolling and tab changes", () => {
   let mock;
   let directory, viewer, scheduler, page;
 
@@ -160,6 +160,108 @@ describe("PDF text layers during rapid scrolling", () => {
     await conditionPromise(() => page.div.querySelector(".highlight"), "deferred text highlight");
     assert.equal(page.canvas, canvas);
     assert.equal(scheduler.pending.size, 0);
+  });
+
+  async function coverDuringDraw() {
+    const pane = lumine.workspace.paneForItem(viewer);
+    const other = await lumine.workspace.open(undefined, { activateItem: false });
+    const draw = mock.method(page, "draw");
+    let task, canvas, steps;
+    const cover = ({ source }) => {
+      if (source !== page) return;
+      viewer.eventBus.off("pagerender", cover);
+      task = page.renderTask;
+      canvas = page.canvas;
+      const onContinue = task.onContinue;
+      steps = mock.fn();
+      task.onContinue = mock.fn((next) =>
+        onContinue(() => {
+          steps();
+          next();
+        }),
+      );
+      pane.activateItem(other);
+    };
+    viewer.eventBus.on("pagerender", cover);
+    viewer.viewport.scrollTop = page.div.offsetTop;
+    viewer.pdfViewer.update();
+    await window.waitForFrames(() => viewer.paneInactive && task?.onContinue.mock.callCount(), {
+      description: "first batch of PDF drawing commands behind the other tab",
+    });
+    return { pane, draw, task, canvas, steps };
+  }
+
+  it("parks an in-flight canvas and resumes it once on the same sheet", async () => {
+    const { pane, draw, task, canvas, steps } = await coverDuringDraw();
+    await new Promise(requestAnimationFrame);
+    assert.equal(steps.mock.callCount(), 0);
+    assert.ok(page.renderTask === task && page.canvas === canvas, "Keep the pending raster");
+    assert.equal(page.div.querySelector(".canvasWrapper > canvas"), null);
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => viewer.pdfViewer.renderingQueue.isViewFinished(page), {
+      description: "resumed PDF canvas",
+    });
+    assert.ok(steps.mock.callCount() > 0);
+    assert.equal(draw.mock.callCount(), 1);
+    assert.ok(page.canvas === canvas && canvas.isConnected, "Show the original raster");
+    assert.equal(viewer.viewport.scrollTop, page.div.offsetTop);
+  });
+
+  it("does not resume a covered sheet ahead of a newer destination", async () => {
+    const { pane, steps, draw } = await coverDuringDraw();
+    const target = viewer.pdfViewer.getPageView(14);
+    viewer.viewport.scrollTop = target.div.offsetTop;
+    pane.activateItem(viewer);
+    await window.waitForFrames(() => viewer.pdfViewer.renderingQueue.isViewFinished(target), {
+      description: "new destination on tab return",
+    });
+    assert.equal(steps.mock.callCount(), 0);
+    viewer.viewport.scrollTop = page.div.offsetTop;
+    await window.waitForFrames(() => viewer.pdfViewer.renderingQueue.isViewFinished(page), {
+      description: "return to parked sheet",
+    });
+    assert.equal(draw.mock.callCount(), 1);
+    assert.ok(steps.mock.callCount() > 0);
+  });
+
+  it("drops a parked draw if zoom replaces its task before the next frame", async () => {
+    const { pane, task, canvas, steps } = await coverDuringDraw();
+    pane.activateItem(viewer);
+    viewer.setScale(1.5);
+    await window.waitForFrames(() => viewer.pdfViewer.renderingQueue.isViewFinished(page), {
+      description: "new raster after zoom on reveal",
+    });
+    const late = mock.fn();
+    task.onContinue(late);
+    assert.equal(late.mock.callCount(), 0);
+    assert.equal(steps.mock.callCount(), 0);
+    assert.equal(canvas.width, 0);
+    assert.ok(page.canvas.isConnected && page.canvas !== canvas, "Only the new canvas is live");
+  });
+
+  it("cancels a parked draw on close without resuming the renderer", async () => {
+    const { task, canvas, steps } = await coverDuringDraw();
+    const cancel = mock.method(task, "cancel");
+    await viewer.destroy();
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.equal(steps.mock.callCount(), 0);
+    assert.equal(canvas.width, 0);
+    assert.ok(!page.renderTask, "The closed page released its task");
+  });
+
+  it("rechecks visibility when a released text request wakes after a tab switch", async () => {
+    const pane = lumine.workspace.paneForItem(viewer);
+    const other = await lumine.workspace.open(undefined, { activateItem: false });
+    await pauseAtLink();
+    const stream = mock.method(page.pdfPage, "streamTextContent");
+    scheduler.reset();
+    pane.activateItem(other);
+    await new Promise(requestAnimationFrame);
+    assert.equal(stream.mock.callCount(), 0);
+    assert.ok(scheduler.pending.has(page.textLayer));
+    pane.activateItem(viewer);
+    await conditionPromise(() => page.div.querySelector(".endOfContent"), "resumed text");
+    assert.equal(stream.mock.callCount(), 1);
   });
 
   it("parks pending text and canvas requests while another tab owns the pane", async () => {

@@ -521,6 +521,64 @@ describe("Native PDF view", () => {
     });
   }
 
+  it("keeps the previous picture through a tab switch during a page jump", async ({ mock }) => {
+    const other = await lumine.workspace.open();
+    await open({ pages: 8 });
+    const pane = lumine.workspace.paneForItem(viewer);
+    const { pdfViewer, navigationPreview, viewport } = viewer;
+    const target = pdfViewer.getPageView(5);
+    const hold = mock.method(pdfViewer.renderingQueue, "renderView", () => false);
+    await viewer.goToPage(6);
+    const image = navigationPreview.layer.querySelector("canvas");
+    pane.activateItem(other);
+    await new Promise(requestAnimationFrame);
+    assert.ok(image.isConnected && image.width, "Keep the last painted viewport");
+    assert.equal(navigationPreview.timer, null);
+    pane.activateItem(viewer);
+    await new Promise(requestAnimationFrame);
+    assert.ok(image.isConnected && image.width, "Cover the first frame after return");
+    assert.equal(getComputedStyle(viewport).opacity, "0");
+    assert.ok(navigationPreview.timer != null);
+    hold.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(() => pdfViewer.renderingQueue.isViewFinished(target), {
+      description: "destination sheet after tab return",
+    });
+    assert.equal(image.width, 0);
+    assert.equal(viewer.pageClip.inert, false);
+    assert.equal(viewer.getCurrentPage(), 6);
+  });
+
+  it("lets a newer jump take over the picture retained by a hidden tab", async ({ mock }) => {
+    const other = await lumine.workspace.open();
+    await open({ pages: 320 });
+    const pane = lumine.workspace.paneForItem(viewer);
+    const { pdfViewer, navigationPreview } = viewer;
+    const hold = mock.method(pdfViewer.renderingQueue, "renderView", () => false);
+    await viewer.goToPage(170);
+    const image = navigationPreview.layer.querySelector("canvas");
+    pane.activateItem(other);
+    await new Promise(requestAnimationFrame);
+    viewer.goToPage(260);
+    pane.activateItem(viewer);
+    await new Promise(requestAnimationFrame);
+    assert.ok(image.isConnected && image.width, "Keep one picture across the two jumps");
+    assert.equal(viewer.getCurrentPage(), 260);
+    viewer.handleWheel(new WheelEvent("wheel", { deltaY: 40 }));
+    assert.equal(image.width, 0);
+    assert.equal(navigationPreview.layer, null);
+    assert.equal(navigationPreview.timer, null);
+    assert.equal(viewer.pageClip.hasAttribute("aria-hidden"), false);
+    hold.mock.restore();
+    pdfViewer.update();
+    await window.waitForFrames(
+      () => pdfViewer.renderingQueue.isViewFinished(pdfViewer.getPageView(259)),
+      {
+        description: "last selected page after manual interruption",
+      },
+    );
+  });
+
   for (const action of ["invalid", "aborted", "interrupted"]) {
     it(`releases a held picture when the next destination is ${action}`, async () => {
       await open({ pages: 8 });
