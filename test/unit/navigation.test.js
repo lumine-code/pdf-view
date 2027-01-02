@@ -315,18 +315,30 @@ test("nested bookmarks keep document order, paths and destinations on a synchron
 
 test("successful empty outlines are restored synchronously", async () => {
   const { item } = fixture([]);
+  let reads = 0;
+  item.viewport = {
+    get scrollTop() {
+      reads++;
+      return 0;
+    },
+  };
   const adapter = new NavigationAdapter(() => true);
   let complete = false;
   const first = adapter.observeHeaders(item, (_headers, options) => {
     complete = options.loading === false;
   });
+  item.emit("view", { location: { pageNumber: 2 } });
   await until(() => complete);
+  item.emit("view", { location: { pageNumber: 3 } });
+  assert.equal(reads, 0, "an empty outline never needs the scroll offset");
   first.dispose();
   const notifications = [];
   const next = adapter.observeHeaders(item, (headers, options) =>
     notifications.push({ headers, options }),
   );
   try {
+    item.emit("view", { location: { pageNumber: 4 } });
+    assert.equal(reads, 0, "returning to this tab does not force layout");
     assert.deepEqual(notifications, [
       { headers: [], options: { loading: false, scrollBoundary: null } },
     ]);
