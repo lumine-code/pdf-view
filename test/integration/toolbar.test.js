@@ -841,7 +841,7 @@ describe("PDF viewing controls", () => {
       assert.ok(viewer.element.contains(element), "local toolbar before activation");
       const local = [...element.querySelectorAll("button")];
       const icons = new Map(local.map((button) => [button, button.querySelector("svg")]));
-      const names = ["first", "previous", "minus", "plus", "next", "last"];
+      const names = ["first", "previous", "minus", "add", "next", "last"];
       assert.equal(local.length, names.length);
       for (const [index, button] of local.entries()) {
         const svg = icons.get(button);
@@ -849,7 +849,7 @@ describe("PDF viewing controls", () => {
         assert.equal(svg.getAttribute("aria-hidden"), "true");
         assert.equal(
           svg.querySelector("path").getAttribute("d"),
-          lumine.icons.getSvgData(names[index]).d,
+          lumine.icons.getData(names[index]).d,
         );
         assert.equal(svg.getBoundingClientRect().width, 16);
         assert.equal(getComputedStyle(svg).pointerEvents, "none");
