@@ -62,9 +62,13 @@ Commands available in `.pdf-view`:
 
 ## Usage
 
+Page and zoom controls appear to the right of the file path in Breadcrumbs. If the bar is hidden or unavailable, the controls float over the top of the PDF. In a narrow split, use Home and End for the first and last pages or scroll over the zoom percentage to adjust the scale.
+
+The breadcrumb bar also shows Undo and Redo when space permits. Both remain disabled because PDF View is read-only.
+
 Markdown links such as `[Section](guide.pdf#page=9)` open the specified page. You can also use `#page=9&zoom=125` to set the zoom or `#nameddest=Introduction` to follow a named destination. Following the same link again returns to its destination even after you scroll away.
 
-PDF panes and split copies work within the current native window. Moving a PDF pane between native windows is not supported.
+Each split has its own page and zoom controls. The controls follow the pane when you detach it into another window or bring it back.
 
 Press F12 in a PDF to compile its associated source, or Alt+F12 to toggle compile-on-save. The Compile on Save menu state follows that source's provider. PDF View asks registered build providers to identify the source when a document opens, reloads or changes, when providers change, and again before either action. LaTeX Tools and Typst Tools resolve their own documents and invoke the shared Tasks service; PDF View does not call it directly. Source hints survive splitting and restoring a PDF pane, and providers verify them when resolving the document. Both actions require a unique owning provider and leave focus and Tasks panel visibility unchanged.
 
@@ -82,6 +86,7 @@ Adjust the viewer background in your stylesheet:
 
 ## Services
 
+- [`breadcrumbs.controls`](https://github.com/lumine-code/breadcrumbs/blob/master/docs/breadcrumbs.controls.md) provides page and zoom controls for each pane.
 - [`pdf-view`](docs/pdf-view.md): provided to open PDF panes and navigate their documents.
 - `navigation.adapter`: provided to expose bookmarks through the navigation panel.
 - `search.adapter`: provided to search the PDF through the search panel.

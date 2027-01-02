@@ -33,7 +33,7 @@
     "h": "pdf-view:hand-tool",
     "cmdorctrl-c": "pdf-view:copy"
   },
-  ".pdf-view .native-key-bindings": {
+  ".pdf-view .native-key-bindings, .pdf-view-breadcrumb-controls .native-key-bindings": {
     "up": "native!",
     "down": "native!",
     "left": "native!",

@@ -739,25 +739,360 @@ describe("PDF viewing controls", () => {
     assert.equal(getComputedStyle(viewer.toolbar.buttons.get("first-page")).cursor, "default");
   });
 
-  it("shares one separator with the breadcrumb bar above the floating controls", async () => {
-    const wasActive = Boolean(lumine.packages.getActivePackage("breadcrumbs"));
-    await lumine.packages.activatePackage("breadcrumbs");
-    try {
+  describe("Breadcrumb controls", () => {
+    const bar = (item = viewer) =>
+      lumine.workspace.paneForItem(item).getElement().querySelector(":scope > .breadcrumbs");
+    const controls = (item) => bar(item).querySelector(".breadcrumbs-controls .pdf-view-controls");
+
+    afterEach(async () => {
+      await lumine.workspace.discardEditorWindows();
+      await lumine.packages.deactivatePackage("breadcrumbs");
+    });
+
+    it("moves a covered toolbar and its unused history buttons with the PDF window", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
       await open(3);
-      const pane = lumine.workspace.paneForItem(viewer).element;
-      await conditionPromise(
-        () => pane.querySelector(".breadcrumbs:not([hidden])"),
-        "PDF breadcrumbs",
-        10000,
-      );
-      const breadcrumbs = pane.querySelector(".breadcrumbs");
-      assert.equal(getComputedStyle(breadcrumbs).borderBottomWidth, "1px");
-      for (const button of viewer.toolbar.group.querySelectorAll(".btn")) {
-        assert.equal(getComputedStyle(button).borderTopWidth, "0px");
+      const { element, historyButtons } = viewer.toolbar;
+      const pane = lumine.workspace.paneForItem(viewer);
+      const text = lumine.workspace.buildTextEditor();
+      pane.addItem(text);
+      try {
+        const extra = await lumine.workspace.detachPane(pane);
+        assert.ok(element.ownerDocument === extra.getDocument(), "detached toolbar");
+        pane.activateItem(text);
+        assert.ok(!element.isConnected, "the covered PDF does not lay out its overlay");
+        await lumine.workspace.attachWindow(extra);
+        assert.ok(element.ownerDocument === document, "the covered group followed the pane");
+        lumine.config.set("breadcrumbs.enabled", false);
+        pane.activateItem(viewer);
+        await flushMicrotasks();
+        assert.ok(viewer.element.contains(element), "local toolbar restored after transfer");
+        const back = await lumine.workspace.detachPane(pane);
+        assert.ok(
+          historyButtons.every((b) => b.ownerDocument === back.getDocument()),
+          "detached buttons",
+        );
+        await lumine.workspace.attachWindow(back);
+        assert.ok(
+          historyButtons.every((b) => b.ownerDocument === document),
+          "released the old window",
+        );
+        lumine.config.set("breadcrumbs.enabled", true);
+        viewer.toolbar.buttons.get("next-page").click();
+        assert.equal(viewer.getCurrentPage(), 2);
+      } finally {
+        lumine.config.unset("breadcrumbs.enabled");
+        text.destroy();
       }
-    } finally {
-      if (!wasActive) await lumine.packages.deactivatePackage("breadcrumbs");
-    }
+    });
+
+    it("keeps the bar layout while covered and restores the overlay if the host goes away", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(4);
+      const { group, scaleInput } = viewer.toolbar;
+      const pane = lumine.workspace.paneForItem(viewer);
+      const text = lumine.workspace.buildTextEditor();
+      pane.addItem(text);
+      try {
+        const observer = new MutationObserver(() => {});
+        observer.observe(group, { childList: true });
+        scaleInput.focus();
+        scaleInput.value = "1234";
+        pane.activateItem(text);
+        pane.activateItem(viewer);
+        assert.equal(observer.takeRecords().length, 0, "no intermediate button rearrangement");
+        observer.disconnect();
+        await flushMicrotasks();
+        assert.ok(controls().contains(group), "the returning bar owns the live group");
+        assert.notEqual(scaleInput.value, "1234");
+
+        pane.activateItem(text);
+        await lumine.packages.deactivatePackage("breadcrumbs");
+        pane.activateItem(viewer);
+        await flushMicrotasks();
+        assert.ok(viewer.element.contains(group), "the first return restores the local toolbar");
+        assert.equal(group.querySelectorAll("button.btn").length, 6);
+        viewer.toolbar.buttons.get("next-page").click();
+        assert.equal(viewer.getCurrentPage(), 2);
+      } finally {
+        text.destroy();
+      }
+    });
+
+    it("keeps the original controls when the host cannot supply icons", async () => {
+      await open(3);
+      const { element, pageInput } = viewer.toolbar;
+      const provider = main.provideBreadcrumbsControls();
+      const result = provider.createControls({ item: viewer, document });
+      assert.ok(result === null, "declined a host without createIcon");
+      assert.ok(viewer.element.contains(element), "the local toolbar stayed in place");
+      assert.ok(!element.querySelector("svg"), "icons are lazy");
+      viewer.toolbar.buttons.get("next-page").click();
+      assert.equal(pageInput.value, "2");
+    });
+
+    it("hosts the live toolbar only while the bar is available and closes detached menus", async () => {
+      await open(4);
+      const { element, pageInput, scaleInput } = viewer.toolbar;
+      assert.ok(viewer.element.contains(element), "local toolbar before activation");
+      await lumine.packages.activatePackage("breadcrumbs");
+      assert.ok(controls() === element, "moved the original toolbar into the bar");
+      assert.ok(!viewer.element.querySelector(".pdf-view-controls"), "no duplicate overlay");
+      assert.deepEqual(
+        [...element.querySelectorAll("button, input")].map((node) =>
+          node.getAttribute("aria-label"),
+        ),
+        [
+          "First page",
+          "Previous page",
+          "Page number",
+          "Next page",
+          "Last page",
+          "Zoom out",
+          "Zoom percentage",
+          "Zoom in",
+          "Undo",
+          "Redo",
+        ],
+      );
+      const icons = new Map();
+      for (const button of element.querySelectorAll("button")) {
+        assert.equal(getComputedStyle(button).borderWidth, "0px");
+        assert.equal(getComputedStyle(button).backgroundImage, "none");
+        const svg = button.querySelector("svg.breadcrumbs-control-icon");
+        icons.set(button, svg);
+        assert.equal(svg.getAttribute("aria-hidden"), "true");
+        assert.equal(svg.getBoundingClientRect().width, 16);
+        const bounds = svg.querySelector("path").getBBox();
+        assert.equal(bounds.y + bounds.height / 2, 8);
+      }
+      const zoomStyle = getComputedStyle(viewer.toolbar.scaleField);
+      const colors = new Set();
+      for (const mode of ["auto-width", "page-fit", "page-width", 1.25]) {
+        await viewer.setScale(mode);
+        assert.equal(zoomStyle.boxShadow, "none");
+        assert.equal(zoomStyle.backgroundColor, "rgba(0, 0, 0, 0)");
+        colors.add(getComputedStyle(scaleInput).color);
+      }
+      assert.equal(colors.size, 4);
+      assert.equal(getComputedStyle(scaleInput).color, getComputedStyle(pageInput).color);
+      assert.equal(getComputedStyle(bar()).borderBottomWidth, "1px");
+      assert.ok(
+        element.getBoundingClientRect().bottom <= viewer.element.getBoundingClientRect().top,
+      );
+
+      viewer.goToPage(2);
+      assert.equal(pageInput.value, "2");
+      assert.equal(scaleInput.value, "125%");
+      openZoomMenu();
+      const menu = viewer.toolbar.zoomMenu;
+      const host = element.parentElement;
+      lumine.config.set("breadcrumbs.enabled", false);
+      assert.equal(menu.closed, true);
+      assert.equal(scaleInput.getAttribute("aria-expanded"), "false");
+      assert.ok(viewer.element.contains(element), "the overlay returned");
+      assert.equal(getComputedStyle(element).position, "absolute");
+      assert.deepEqual(
+        [...element.querySelectorAll("button")].map((button) => button.textContent),
+        ["<<", "<", "-", "+", ">", ">>"],
+        "only page and zoom buttons return to the floating toolbar",
+      );
+      assert.equal(element.querySelector("svg").getBoundingClientRect().width, 0);
+      assert.ok(
+        pageInput.parentNode.nextElementSibling === scaleInput.parentNode,
+        "original order",
+      );
+      viewer.toolbar.buttons.get("next-page").click();
+      assert.equal(viewer.getCurrentPage(), 3);
+      lumine.config.set("breadcrumbs.enabled", true);
+      assert.ok(controls() === element && element.parentElement !== host, "fresh host");
+      assert.equal(pageInput.value, "3");
+      scaleInput.focus();
+      scaleInput.value = "200";
+      await lumine.packages.deactivatePackage("breadcrumbs");
+      assert.ok(viewer.element.contains(element), "fallback after service disconnect");
+      assert.equal(scaleInput.value, "125%");
+      await lumine.packages.activatePackage("breadcrumbs");
+      assert.ok(controls() === element, "restored in the reactivated bar");
+      for (const [button, svg] of icons) {
+        assert.ok(element.contains(button), "the original button returned");
+        assert.equal(button.querySelectorAll("svg").length, 1);
+        assert.ok(button.querySelector("svg") === svg, "reused the original icon");
+      }
+      viewer.toolbar.buttons.get("previous-page").click();
+      assert.equal(viewer.getCurrentPage(), 2);
+    });
+
+    it("keeps document history disabled across navigation, zoom and remounts", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(4);
+      viewer.goToPage(2);
+      await viewer.setScale(1.25);
+      lumine.config.set("breadcrumbs.enabled", false);
+      lumine.config.set("breadcrumbs.enabled", true);
+      const { scaleInput } = viewer.toolbar;
+      scaleInput.focus();
+      const dispatch = mock.method(lumine.commands, "dispatch");
+      for (const action of ["undo", "redo"]) {
+        const button = controls().querySelector(`button[data-action="${action}"]`);
+        assert.equal(button.disabled, true, action);
+        const tips = lumine.tooltips.findTooltips(button);
+        assert.equal(tips.length, 1);
+        assert.match(tips[0].getTitle(), /read-only/);
+        button.focus();
+        assert.ok(document.activeElement === scaleInput, "disabled buttons skip keyboard focus");
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
+      assert.equal(dispatch.mock.callCount(), 0);
+    });
+
+    it("ignores a change emitted on removal, but commits a normal page edit", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(4);
+      const { pageInput } = viewer.toolbar;
+      pageInput.focus();
+      pageInput.value = "3";
+      pageInput.dispatchEvent(new Event("change", { bubbles: true }));
+      lumine.config.set("breadcrumbs.enabled", false);
+      await flushMicrotasks();
+      assert.equal(viewer.getCurrentPage(), 1);
+      assert.equal(pageInput.value, "1");
+      lumine.config.set("breadcrumbs.enabled", true);
+      pageInput.value = "2";
+      pageInput.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMicrotasks();
+      assert.equal(viewer.getCurrentPage(), 2);
+    });
+
+    it("targets each split independently and releases the controls on tab changes", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(4);
+      const { item: copy } = await lumine.workspace.copyPaneItem(viewer, {
+        splitDirection: "right",
+      });
+      const observation = copy.fileObservation;
+      try {
+        copy.element.style.cssText = "position:absolute;width:700px;height:400px;top:0;left:0";
+        copy.layoutChanged();
+        await copy.whenReady();
+        assert.ok(controls() === viewer.toolbar.element, "original toolbar");
+        assert.ok(controls(copy) === copy.toolbar.element, "split toolbar");
+        copy.focus();
+        const wheel = new WheelEvent("wheel", { deltaY: 3, bubbles: true, cancelable: true });
+        viewer.toolbar.pageInput.dispatchEvent(wheel);
+        assert.equal(wheel.defaultPrevented, true);
+        assert.equal(viewer.getCurrentPage(), 2);
+        assert.equal(copy.getCurrentPage(), 1);
+        assert.ok(document.activeElement === copy.viewport, "wheel left the other pane focused");
+        const next = viewer.toolbar.buttons.get("next-page");
+        next.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        assert.ok(lumine.workspace.getActivePaneItem() === viewer, "press activated this split");
+        next.click();
+        assert.equal(viewer.getCurrentPage(), 3);
+        assert.equal(copy.getCurrentPage(), 1);
+        assert.ok(document.activeElement === viewer.viewport, "click focused the original PDF");
+        const input = viewer.toolbar.pageInput;
+        input.focus();
+        assert.equal(keymapEvent(input, "0").defaultPrevented, false);
+        input.value = "4";
+        inputKey(input, "Enter");
+        assert.equal(viewer.getCurrentPage(), 4);
+        assert.ok(document.activeElement === viewer.viewport, "Enter returned focus to the PDF");
+
+        const pane = lumine.workspace.paneForItem(viewer);
+        const other = await lumine.workspace.open();
+        assert.ok(!controls(), "other tabs have no PDF controls");
+        assert.ok(controls(copy) === copy.toolbar.element, "other split kept its controls");
+        pane.activateItem(viewer);
+        other.destroy();
+        assert.ok(controls() === viewer.toolbar.element, "live toolbar on return");
+        assert.equal(input.value, "4");
+      } finally {
+        await copy.destroy();
+        await observation.closed;
+      }
+    });
+
+    it("centers the full page counter without moving the next arrow as the number grows", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(12);
+      const { buttons, pageInput, pageCount } = viewer.toolbar;
+      const next = buttons.get("next-page");
+      const left = next.getBoundingClientRect().left;
+      pageInput.focus();
+      for (const value of ["6", "9", "10", "12"]) {
+        pageInput.value = value;
+        const field = pageInput.parentElement.getBoundingClientRect();
+        const start = pageInput.getBoundingClientRect().left;
+        const end = pageCount.getBoundingClientRect().right;
+        assert.ok(Math.abs(start - field.left - (field.right - end)) < 1, value);
+        assert.equal(next.getBoundingClientRect().left, left);
+      }
+    });
+
+    it("fits the available width without overlapping the path or clipping either field", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(120);
+      const { group, pageInput, pageCount, scaleInput } = viewer.toolbar;
+      const buttons = [...group.querySelectorAll("button")];
+      const row = bar();
+      const viewport = row.querySelector(".breadcrumbs-viewport");
+      const slot = row.querySelector(".breadcrumbs-controls");
+      assert.equal(pageCount.textContent, "/ 120");
+      for (const size of [12, 13]) {
+        row.style.setProperty("--ui-font-size", `${size}px`);
+        for (const [width, count] of [
+          [640, 8],
+          [380, 6],
+          [320, 4],
+          [240, 2],
+          [200, 2],
+          [170, 2],
+          [640, 8],
+        ]) {
+          row.style.width = `${width}px`;
+          const visible = buttons.filter((button) => button.offsetWidth > 0);
+          const label = `${width}px bar, ${size}px font`;
+          assert.equal(visible.length, count, label);
+          assert.equal(
+            visible.some((button) => button.dataset.action === "undo"),
+            width >= 380,
+            label,
+          );
+          if (width >= 320) assert.ok(pageCount.offsetWidth > 0, label);
+          if (width <= 200) assert.equal(pageCount.offsetWidth, 0, label);
+          assert.ok(viewport.clientWidth > 0 && group.offsetHeight <= 27, "compact single row");
+          assert.ok(slot.scrollWidth <= slot.clientWidth + 1, `no overflow for ${label}`);
+          const center = slot.getBoundingClientRect().top + slot.clientHeight / 2;
+          for (const control of [...visible, pageInput.parentElement, scaleInput]) {
+            const rect = control.getBoundingClientRect();
+            assert.ok(Math.abs(rect.top + rect.height / 2 - center) < 0.5, `centered at ${label}`);
+            assert.ok(
+              rect.width >= 20 && rect.left >= viewport.getBoundingClientRect().right,
+              label,
+            );
+            assert.ok(rect.right <= row.getBoundingClientRect().right, label);
+          }
+        }
+      }
+    });
+
+    it("retires the provider on unload and routes the first click after reactivation", async () => {
+      await lumine.packages.activatePackage("breadcrumbs");
+      await open(3);
+      const provider = main.provideBreadcrumbsControls();
+      const old = controls();
+      const observation = viewer.fileObservation;
+      await lumine.packages.deactivatePackage("pdf-view");
+      await observation.closed;
+      assert.equal(old.isConnected, false);
+      main = (await lumine.packages.activatePackage("pdf-view")).mainModule;
+      await open(3);
+      const stale = provider.createControls({ item: viewer, document, createIcon: assert.fail });
+      assert.ok(stale === null, "the retired provider declined the new viewer");
+      controls().querySelector('[data-action="next-page"]').click();
+      assert.equal(viewer.getCurrentPage(), 2);
+    });
   });
 
   it("updates the zoom number immediately without animating the field text", async () => {
