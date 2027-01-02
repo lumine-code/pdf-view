@@ -664,7 +664,7 @@ describe("PDF scrolling", () => {
       await viewer.handleWheel(event);
       assert.equal(event.defaultPrevented, true);
       assert.equal(scroll.mock.callCount(), 0);
-      assertClose(viewer.pdfViewer.currentScale, 2 * Math.exp(-10 * 0.002), 5);
+      assertClose(viewer.pdfViewer.currentScale, 2 * 1.2 ** -0.1, 5);
     });
   }
 });

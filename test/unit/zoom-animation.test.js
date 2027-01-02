@@ -2,6 +2,26 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const ZoomAnimation = require("../../lib/zoom-animation");
 
+// Exercise the PDF clock and commit boundary without loading the editor.
+// The integration suite checks Lumine's actual motion and wheel response.
+class LinearMotion {
+  static duration = 150;
+
+  constructor({ from, to, previous, now }) {
+    this.from = from;
+    this.to = to;
+    this.startTime = this.lastFrame = previous?.lastFrame ?? now;
+    this.endTime = now + LinearMotion.duration;
+  }
+
+  sample(now) {
+    this.lastFrame = Math.max(this.lastFrame, now);
+    if (this.lastFrame >= this.endTime) return { scale: this.to, progress: 1, done: true };
+    const progress = (this.lastFrame - this.startTime) / (this.endTime - this.startTime);
+    return { scale: this.from + (this.to - this.from) * progress, progress, done: false };
+  }
+}
+
 function fixture(initialTime = 1000) {
   let now = initialTime;
   let nextFrame = 0;
@@ -42,7 +62,7 @@ function fixture(initialTime = 1000) {
     },
     showError: (error) => assert.fail(error),
   };
-  const animation = new ZoomAnimation(view);
+  const animation = new ZoomAnimation(view, LinearMotion);
   animation.captureAnchor = (origin) => ({ origin });
   animation.apply = (scale, final) => {
     applied.push({ time: now, scale, final });
@@ -107,15 +127,15 @@ test("wheel retargets keep scaling while requested targets accumulate", async ()
       `Zoom must visibly advance during wheel input ${index}`,
     );
     assert.ok(clock.displayedScale < requestedScale);
+    assert.equal(clock.animation.motion.endTime, lastInputTime + LinearMotion.duration);
   }
   assert.ok(requestedScale > 17, "Wheel targets should accumulate independently of drawn scale");
-  assert.ok(clock.displayedScale > requestedScale * 0.7);
   assert.equal(clock.view.pdfViewer.currentScale, 1);
   assert.equal(clock.refreshes, 0);
   assert.equal(clock.applied.length, 30);
   assert.ok(clock.applied.every(({ final }) => !final));
 
-  clock.frame(lastInputTime + 150);
+  clock.frame(lastInputTime + LinearMotion.duration);
   assert.equal(clock.view.pdfViewer.currentScale, requestedScale);
   assert.equal(clock.refreshes, 1);
   assert.equal(await completion, requestedScale);
@@ -132,21 +152,27 @@ test("wheel inputs just after every frame timestamp still zoom throughout the bu
     lastInput = time + 0.5;
     clock.setTime(lastInput);
     const previous = clock.displayedScale;
-    completion = clock.animation.to(Math.exp((i + 1) * 0.02));
+    const target = Math.exp((i + 1) * 0.02);
+    completion = clock.animation.to(target);
     clock.frame(time + 1, time);
     if (i === 0) assert.equal(clock.displayedScale, previous);
-    else assert.ok(clock.displayedScale > previous);
+    else {
+      // The clock starts at the last drawn frame and includes the 0.5 ms
+      // between this frame's timestamp and the retargeting input.
+      const elapsed = i === 1 ? 15.5 : 16;
+      const progress = (clock.displayedScale - previous) / (target - previous);
+      assert.ok(Math.abs(progress - elapsed / (LinearMotion.duration + elapsed + 0.5)) < 1e-10);
+    }
   }
-  assert.ok(clock.displayedScale > 1.5);
   assert.equal(clock.refreshes, 0);
-  clock.frame(lastInput + 149);
+  clock.frame(lastInput + LinearMotion.duration - 1);
   assert.equal(clock.animation.active, true);
-  clock.frame(lastInput + 150);
+  clock.frame(lastInput + LinearMotion.duration);
   assert.equal(await completion, Math.exp(26 * 0.02));
   assert.equal(clock.refreshes, 1);
 });
 
-test("zoom starts at the input time and finishes after 150 ms without an empty frame", async () => {
+test("zoom starts at the input time and finishes on its deadline without an empty frame", async () => {
   const clock = fixture(1250);
   let completions = 0;
   const completion = clock.animation.to(2, { onComplete: () => completions++ });
@@ -249,6 +275,24 @@ test("a retargeted zoom carries the time left until its new deadline to another 
   next.frame(144);
   assert.equal(first.animation.active, true);
   next.frame(145);
+  assert.equal(await completion, 3);
+  assert.equal(first.refreshes, 1);
+});
+
+test("retargeting after a move uses the new window's clock and the same motion", async () => {
+  const first = fixture(10000);
+  const next = fixture(5);
+  const completion = first.animation.to(2);
+  first.frame(10045);
+  const drawn = first.displayedScale;
+  first.moveTo(next);
+  next.setTime(15);
+  assert.equal(first.animation.to(3), completion);
+  next.frame(16, 5);
+  assert.equal(first.displayedScale, drawn);
+  next.frame(15 + LinearMotion.duration - 1);
+  assert.ok(first.displayedScale > drawn && first.displayedScale < 3);
+  next.frame(15 + LinearMotion.duration);
   assert.equal(await completion, 3);
   assert.equal(first.refreshes, 1);
 });

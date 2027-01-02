@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createPdf } = require("../helpers/pdf-fixture");
+const { ZoomMotion } = require("lumine");
 
 describe("PDF adaptive width zoom", () => {
   let mock;
@@ -1006,7 +1007,7 @@ describe("PDF adaptive width zoom", () => {
     const x = viewport.getBoundingClientRect().left + 220;
     const y = viewport.getBoundingClientRect().top + 140;
     const before = pdfPoint(viewer, x, y, 1);
-    const target = viewer.previewScale * Math.exp(0.2);
+    const target = viewer.previewScale * 1.2;
     await viewer.handleWheel(
       new WheelEvent("wheel", {
         ctrlKey: true,
@@ -1278,7 +1279,7 @@ describe("PDF adaptive width zoom", () => {
       assert.equal(updates.mock.callCount(), 0);
       assert.equal(distantUpdates.mock.callCount(), 0);
       assert.equal(draw.mock.callCount(), 0);
-      clock.frame(150);
+      clock.frame(ZoomMotion.duration);
       await finished;
       await waitForCanvas(page);
       assert.equal(clock.pendingFrames, 0);
@@ -1294,6 +1295,62 @@ describe("PDF adaptive width zoom", () => {
     assert.equal(viewer.getCurrentPage(), 60);
     await viewer.setScale("page-width", { smooth: true });
     assert.equal(viewer.getViewState().scaleValue, "page-width");
+  });
+
+  it("advances every frame during a wheel burst and commits once after the last input", async () => {
+    const viewer = await open(650, 500);
+    setMotion(viewer);
+    viewer.setScale(1);
+    await waitForCanvas(viewer.pdfViewer.getPageView(0));
+    const { left, top } = viewer.viewport.getBoundingClientRect();
+    const refresh = mock.method(viewer.pdfViewer, "refresh");
+    const clock = useAnimationClock(viewer);
+    try {
+      let completion;
+      let target = 1;
+      let shown = 1;
+      let time = 0;
+      let previous;
+      for (const [deltaY, deltaMode] of [
+        [-500, 0],
+        [-1, 1],
+        [-1, 2],
+        [-12, 0],
+        [-0.5, 0],
+      ]) {
+        const event = new WheelEvent("wheel", {
+          ctrlKey: true,
+          deltaY,
+          deltaMode,
+          clientX: left + 210,
+          clientY: top + 180,
+          cancelable: true,
+        });
+        const next = viewer.handleWheel(event);
+        completion ??= next;
+        assert.ok(next === completion);
+        target *= 1.2 ** (deltaMode ? 1 : Math.min(1, -deltaY / 100));
+        assertClose(viewer.zoomAnimation.targetScale, target, 8);
+        previous = new ZoomMotion({ from: shown, to: target, now: time, previous });
+        clock.frame(time + 16);
+        const sampled = previous.sample(time + 16);
+        assertClose(viewer.previewScale, sampled.scale, 8);
+        assertClose(viewer.zoomAnimation.progress, sampled.progress, 8);
+        assert.ok(viewer.previewScale > shown);
+        shown = viewer.previewScale;
+        time += 16;
+      }
+      const deadline = time - 16 + ZoomMotion.duration;
+      clock.frame(deadline - 1);
+      assert.equal(refresh.mock.callCount(), 0);
+      clock.frame(deadline);
+      await completion;
+      assert.equal(refresh.mock.callCount(), 1);
+      assertClose(viewer.pdfViewer.currentScale, target, 8);
+      assert.equal(clock.pendingFrames, 0);
+    } finally {
+      clock.restore();
+    }
   });
 
   it("accumulates wheel bursts and keeps the PDF point under the pointer fixed on both axes", async () => {
@@ -1328,14 +1385,14 @@ describe("PDF adaptive width zoom", () => {
       finished = viewer.handleWheel(event);
       assert.equal(event.defaultPrevented, true);
     }
-    assertClose(viewer.zoomAnimation.targetScale, 2 * Math.exp(0.16), 8);
+    assertClose(viewer.zoomAnimation.targetScale, 2 * 1.2 ** 0.8, 8);
     await twoFrames();
     const middle = pdfPoint(viewer, x, y);
     assert.ok(Math.abs(middle[0] - before[0]) < 0.8);
     assert.ok(Math.abs(middle[1] - before[1]) < 0.8);
     await finished;
     const after = pdfPoint(viewer, x, y);
-    assertClose(viewer.pdfViewer.currentScale, 2 * Math.exp(0.16), 8);
+    assertClose(viewer.pdfViewer.currentScale, 2 * 1.2 ** 0.8, 8);
     assert.ok(Math.abs(after[0] - before[0]) < 0.8);
     assert.ok(Math.abs(after[1] - before[1]) < 0.8);
     assert.ok(viewer.viewport.scrollLeft > startLeft);
@@ -1377,7 +1434,7 @@ describe("PDF adaptive width zoom", () => {
       assert.ok(page.div.getBoundingClientRect().width > firstWidth);
       expectAnchored();
       assert.equal(refresh.mock.callCount(), 0);
-      clock.frame(195);
+      clock.frame(45 + ZoomMotion.duration);
       await finished;
       expectAnchored();
       assertClose(pdfViewer.currentScale, 1.375, 8);
@@ -1435,7 +1492,7 @@ describe("PDF adaptive width zoom", () => {
       clock.frame(45);
       viewer.element.style.left = "100px";
       viewer.element.style.top = "80px";
-      for (const time of [80, 150]) {
+      for (const time of [80, ZoomMotion.duration]) {
         clock.frame(time);
         const after = pdfPoint(viewer, ...origin());
         for (const axis of [0, 1]) assert.ok(Math.abs(after[axis] - before[axis]) < 0.8);
@@ -1465,7 +1522,7 @@ describe("PDF adaptive width zoom", () => {
       const bounds = viewport.getBoundingClientRect();
       const origin = [bounds.left + 300, bounds.top + 200];
       const finished = viewer.zoomBy(2, origin);
-      for (const ms of [35, 80, 145, 150]) {
+      for (const ms of [35, 80, ZoomMotion.duration - 5, ZoomMotion.duration]) {
         clock.frame(ms);
         assertClose(gap(), previous, 1);
       }
@@ -1509,7 +1566,7 @@ describe("PDF adaptive width zoom", () => {
         Math.abs(page.div.getBoundingClientRect().top - top) < 1,
         JSON.stringify({ before, after: sample() }),
       );
-      clock.frame(150);
+      clock.frame(ZoomMotion.duration);
       await zoom;
       assert.equal(viewer.getCurrentPage(), 201);
     } finally {
@@ -1540,7 +1597,7 @@ describe("PDF adaptive width zoom", () => {
       const clock = useAnimationClock(viewer);
       try {
         const finished = viewer.setScale(0.1, { smooth: true });
-        clock.frame(130);
+        clock.frame(ZoomMotion.duration - 2);
         const projected = visible();
         assert.ok(projected.length >= 12, "The preview extends beyond the native page window");
         const edges = [projected[0], projected.at(-1)].map((sheet) => ({
@@ -1561,7 +1618,7 @@ describe("PDF adaptive width zoom", () => {
         checkEdges();
         await twoFrames();
         checkEdges();
-        if (complete) clock.frame(150);
+        if (complete) clock.frame(ZoomMotion.duration);
         else viewer.setScale(1);
         await finished;
         assert.equal(viewer.previewScale, null);
@@ -1662,7 +1719,6 @@ describe("PDF adaptive width zoom", () => {
     };
 
     const start = 0.17;
-    const end = 0.35;
     viewer.setScale(start);
     await viewer.goToPage(2);
     assert.equal(viewport.scrollWidth, viewport.clientWidth);
@@ -1678,22 +1734,25 @@ describe("PDF adaptive width zoom", () => {
 
     const clock = useAnimationClock(viewer);
     try {
-      const finished = viewer.handleWheel(
-        new WheelEvent("wheel", {
-          ctrlKey: true,
-          deltaY: Math.log(start / end) / 0.002,
-          clientX: x,
-          clientY: y,
-          cancelable: true,
-        }),
-      );
+      let finished;
+      for (let i = 0; i < 4; i++) {
+        finished = viewer.handleWheel(
+          new WheelEvent("wheel", {
+            ctrlKey: true,
+            deltaY: -100,
+            clientX: x,
+            clientY: y,
+            cancelable: true,
+          }),
+        );
+      }
       clock.frame(10);
       expectAligned();
-      clock.frame(50);
+      clock.frame(ZoomMotion.duration * 0.75);
       assert.ok(viewport.scrollWidth > viewport.clientWidth);
       expectAligned();
       expectAnchored();
-      clock.frame(150);
+      clock.frame(ZoomMotion.duration);
       await finished;
     } finally {
       clock.restore();
@@ -1799,13 +1858,13 @@ describe("PDF adaptive width zoom", () => {
     const scales = [];
     try {
       const finished = viewer.setScale(0.55, { smooth: true });
-      for (let time = 15; time < 150; time += 15) {
+      for (let time = 15; time < ZoomMotion.duration; time += 15) {
         clock.frame(time);
         const shown = (0.5 * page.div.getBoundingClientRect().width) / width;
         assertClose(shown, viewer.previewScale, 5);
         scales.push(shown);
       }
-      clock.frame(150);
+      clock.frame(ZoomMotion.duration);
       await finished;
       scales.push(viewer.pdfViewer.currentScale);
       assert.equal(clock.pendingFrames, 0);
@@ -1840,9 +1899,9 @@ describe("PDF adaptive width zoom", () => {
       const target = viewer.zoomAnimation.targetScale;
       clock.frame(90);
       await twoFrames();
-      clock.frame(149);
+      clock.frame(ZoomMotion.duration - 1);
       const lastWidth = page.div.getBoundingClientRect().width;
-      clock.frame(150);
+      clock.frame(ZoomMotion.duration);
       await fitting;
       assert.deepEqual(interrupted, []);
       assertClose(viewer.pdfViewer.currentScale, target, 8);

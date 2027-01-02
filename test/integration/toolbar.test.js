@@ -468,13 +468,13 @@ describe("PDF viewing controls", () => {
     wheel(0.5);
     await viewer.zoomAnimation.promise;
     assertClose(viewer.pdfViewer.currentScale, 1, 8);
-    wheel(-16);
+    wheel(-100);
     const pixelTarget = viewer.zoomAnimation.targetScale;
     viewer.setScale(1);
     wheel(-1, WheelEvent.DOM_DELTA_LINE);
     assertClose(viewer.zoomAnimation.targetScale, pixelTarget, 8);
     viewer.setScale(1);
-    wheel(-16 / viewer.viewport.clientHeight, WheelEvent.DOM_DELTA_PAGE);
+    wheel(-1, WheelEvent.DOM_DELTA_PAGE);
     assertClose(viewer.zoomAnimation.targetScale, pixelTarget, 8);
     await viewer.zoomAnimation.promise;
     const scale = viewer.pdfViewer.currentScale;
@@ -505,8 +505,8 @@ describe("PDF viewing controls", () => {
     assert.equal(wheel.defaultPrevented, true);
     assert.equal(bubbled.mock.callCount(), 0);
     assert.equal(document.activeElement, outside);
-    assertClose(viewer.pdfViewer.currentScale, Math.exp(0.2), 8);
-    assert.equal(viewer.toolbar.scaleInput.value, "122%");
+    assertClose(viewer.pdfViewer.currentScale, 1.2, 8);
+    assert.equal(viewer.toolbar.scaleInput.value, "120%");
     assert.equal(viewer.zoomAnimation.active, false);
     assert.equal(viewer.zoomAnimation.frame, null);
     assert.equal(viewer.zoomAnimation.targetScale, null);
