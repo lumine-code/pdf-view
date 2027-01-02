@@ -316,8 +316,14 @@
   font: inherit;
 }
 
-.pdf-view-controls-group .btn > svg {
-  display: none;
+.pdf-view-controls-group > button.btn {
+  display: grid;
+  place-items: center;
+}
+
+.pdf-view-controls-group button > svg {
+  display: block;
+  pointer-events: none;
 }
 
 .pdf-view .pdf-view-page-input {
@@ -333,10 +339,6 @@
 
 .pdf-view-breadcrumb-controls .pdf-view-controls-group {
   width: 100%;
-}
-
-.pdf-view-breadcrumb-controls button > span {
-  display: none;
 }
 
 @container pdf-view-toolbar (width < 26em) {

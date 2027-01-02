@@ -753,12 +753,14 @@ describe("PDF viewing controls", () => {
       await lumine.packages.activatePackage("breadcrumbs");
       await open(3);
       const { element, historyButtons } = viewer.toolbar;
+      const next = viewer.toolbar.buttons.get("next-page").querySelector("svg");
       const pane = lumine.workspace.paneForItem(viewer);
       const text = lumine.workspace.buildTextEditor();
       pane.addItem(text);
       try {
         const extra = await lumine.workspace.detachPane(pane);
         assert.ok(element.ownerDocument === extra.getDocument(), "detached toolbar");
+        assert.ok(next.ownerDocument === extra.getDocument(), "the SVG followed the toolbar");
         pane.activateItem(text);
         assert.ok(!element.isConnected, "the covered PDF does not lay out its overlay");
         await lumine.workspace.attachWindow(extra);
@@ -767,6 +769,7 @@ describe("PDF viewing controls", () => {
         pane.activateItem(viewer);
         await flushMicrotasks();
         assert.ok(viewer.element.contains(element), "local toolbar restored after transfer");
+        assert.ok(next.ownerDocument === document && element.contains(next), "the SVG returned");
         const back = await lumine.workspace.detachPane(pane);
         assert.ok(
           historyButtons.every((b) => b.ownerDocument === back.getDocument()),
@@ -819,14 +822,15 @@ describe("PDF viewing controls", () => {
       }
     });
 
-    it("keeps the original controls when the host cannot supply icons", async () => {
+    it("keeps the floating icons and actions with an older breadcrumb host", async () => {
       await open(3);
       const { element, pageInput } = viewer.toolbar;
       const provider = main.provideBreadcrumbsControls();
       const result = provider.createControls({ item: viewer, document });
       assert.ok(result === null, "declined a host without createIcon");
       assert.ok(viewer.element.contains(element), "the local toolbar stayed in place");
-      assert.ok(!element.querySelector("svg"), "icons are lazy");
+      assert.equal(element.querySelectorAll("button > svg").length, 6);
+      assert.equal(viewer.toolbar.historyButtons, undefined);
       viewer.toolbar.buttons.get("next-page").click();
       assert.equal(pageInput.value, "2");
     });
@@ -835,6 +839,21 @@ describe("PDF viewing controls", () => {
       await open(4);
       const { element, pageInput, scaleInput } = viewer.toolbar;
       assert.ok(viewer.element.contains(element), "local toolbar before activation");
+      const local = [...element.querySelectorAll("button")];
+      const icons = new Map(local.map((button) => [button, button.querySelector("svg")]));
+      const names = ["first", "previous", "minus", "plus", "next", "last"];
+      assert.equal(local.length, names.length);
+      for (const [index, button] of local.entries()) {
+        const svg = icons.get(button);
+        assert.equal(button.textContent, "");
+        assert.equal(svg.getAttribute("aria-hidden"), "true");
+        assert.equal(
+          svg.querySelector("path").getAttribute("d"),
+          lumine.icons.getSvgData(names[index]).d,
+        );
+        assert.equal(svg.getBoundingClientRect().width, 16);
+        assert.equal(getComputedStyle(svg).pointerEvents, "none");
+      }
       await lumine.packages.activatePackage("breadcrumbs");
       assert.ok(controls() === element, "moved the original toolbar into the bar");
       assert.ok(!viewer.element.querySelector(".pdf-view-controls"), "no duplicate overlay");
@@ -855,12 +874,12 @@ describe("PDF viewing controls", () => {
           "Redo",
         ],
       );
-      const icons = new Map();
       for (const button of element.querySelectorAll("button")) {
         assert.equal(getComputedStyle(button).borderWidth, "0px");
         assert.equal(getComputedStyle(button).backgroundImage, "none");
         const svg = button.querySelector("svg.breadcrumbs-control-icon");
-        icons.set(button, svg);
+        if (icons.has(button)) assert.ok(icons.get(button) === svg, "kept the floating icon");
+        else icons.set(button, svg);
         assert.equal(svg.getAttribute("aria-hidden"), "true");
         assert.equal(svg.getBoundingClientRect().width, 16);
         const bounds = svg.querySelector("path").getBBox();
@@ -892,12 +911,14 @@ describe("PDF viewing controls", () => {
       assert.equal(scaleInput.getAttribute("aria-expanded"), "false");
       assert.ok(viewer.element.contains(element), "the overlay returned");
       assert.equal(getComputedStyle(element).position, "absolute");
-      assert.deepEqual(
-        [...element.querySelectorAll("button")].map((button) => button.textContent),
-        ["<<", "<", "-", "+", ">", ">>"],
-        "only page and zoom buttons return to the floating toolbar",
-      );
-      assert.equal(element.querySelector("svg").getBoundingClientRect().width, 0);
+      const returned = [...element.querySelectorAll("button")];
+      assert.equal(returned.length, local.length);
+      for (const [index, button] of returned.entries()) {
+        assert.ok(button === local[index], "restored the original button order");
+        const svg = button.querySelector("svg");
+        assert.ok(svg === icons.get(button), "reused the same icon in the overlay");
+        assert.equal(svg.getBoundingClientRect().width, 16);
+      }
       assert.ok(
         pageInput.parentNode.nextElementSibling === scaleInput.parentNode,
         "original order",
